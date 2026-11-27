@@ -16,38 +16,63 @@ Aplicacion de escritorio orientada a objetos desarrollada en **Java** bajo el pa
 | Componente | Tecnologia |
 |---|---|
 | Lenguaje | Java 17 LTS / 21 |
-| Arquitectura | MVC (Modelo - Vista - Controlador) + DAO + Singleton |
-| Interfaz Grafica | Java Swing (Tema oscuro alto contraste) |
-| Base de Datos | SQLite 3 (embebido / portable sin servidor) |
-| Conector JDBC | SQLite JDBC 3.41.2.1 |
-| Seguridad | Hashing criptografico SHA-256 para credenciales |
+| Arquitectura | MVC (Modelo - Vista - Controlador) + DAO + Singleton + DTO |
+| Interfaz Grafica | Java Swing (Tema oscuro alto contraste con pestañas analíticas) |
+| Base de Datos Primaria | **Supabase Cloud PostgreSQL** (`aws-0-us-east-1.pooler.supabase.com:5432`) |
+| Base de Datos Fallback | **SQLite 3** (`sigeiv_volcano.db` - embebido y resiliente ante desconexión) |
+| Conectores JDBC | `postgresql-42.7.13.jar` y `sqlite-jdbc-3.41.2.1.jar` |
+| Seguridad | Hashing criptografico SHA-256 y bloqueo preventivo por intentos fallidos |
+| Exportacion | Formato CSV con delimitador `;` y codificacion UTF-8 BOM compatible con Excel |
 
 ### Estructura de Paquetes
 ```
 APP/
 ├── sql/
 │   ├── sqlite_schema.sql       # Script DDL SQLite con datos iniciales
-│   └── sigeiv_volcano.sql      # Script DDL alternativo para MySQL
+│   └── sigeiv_volcano.sql      # Script DDL alternativo para MySQL/PostgreSQL
 ├── src/com/sigeiv/
-│   ├── modelo/                 # Clases POJO de entidad (Producto, Cliente, etc.)
-│   ├── dao/                    # Capa DAO con PreparedStatement y transacciones ACID
+│   ├── modelo/                 # POJOs y DTOs analíticos:
+│   │   ├── Producto.java (con SKU, dimensiones, costo estándar)
+│   │   ├── MovimientoInventario.java, DetalleMovimiento.java, Kardex.java, Auditoria.java
+│   │   ├── ValorizacionInventarioDTO.java
+│   │   ├── RotacionProductoDTO.java
+│   │   └── BajaMermaDTO.java
+│   ├── dao/                    # Capa DAO con PreparedStatement y transacciones ACID:
+│   │   ├── ConexionDB.java (Singleton dual: Supabase PostgreSQL + SQLite Fallback)
+│   │   ├── ProductoDAO.java, UsuarioDAO.java, RolDAO.java
+│   │   ├── MovimientoInventarioDAO.java, KardexDAO.java
+│   │   ├── AuditoriaDAO.java y ReporteDAO.java
 │   ├── controlador/            # Logica de negocio y Controladores MVC:
-│   │   ├── UsuarioController.java
-│   │   ├── ProductoController.java
-│   │   ├── ClienteController.java
-│   │   ├── ProveedorController.java
-│   │   ├── CategoriaController.java
+│   │   ├── UsuarioController.java (5 roles jerárquicos)
+│   │   ├── ProductoController.java (SKU y control de stock)
+│   │   ├── MovimientoInventarioController.java (Lotes, devoluciones, ajustes, bajas)
+│   │   ├── KardexController.java (Trazabilidad y saldos)
 │   │   ├── VentaController.java (Transaccional)
 │   │   ├── CompraController.java (Transaccional)
-│   │   ├── InventarioController.java
-│   │   └── ReporteController.java
-│   ├── vista/                  # Paneles interactivos Swing desacoplados
+│   │   ├── InventarioController.java (Semaforización)
+│   │   └── ReporteController.java (5 módulos analíticos y exportación CSV)
+│   ├── vista/                  # Paneles interactivos Swing desacoplados:
+│   │   ├── LoginFrame.java (Bloqueo preventivo tras 3 intentos)
+│   │   ├── MainFrame.java (Sidebar dinámico por rol)
+│   │   ├── ProductoPanel.java (Ficha técnica y stock no editable)
+│   │   ├── MovimientoInventarioPanel.java (4 pestañas de documentos soporte)
+│   │   ├── AutorizacionesPanel.java (Bandeja de aprobación y rechazo)
+│   │   ├── KardexPanel.java (Visor interactivo con saldos valorizados)
+│   │   ├── InventarioPanel.java (Semaforización tricolor)
+│   │   └── ReportePanel.java (5 pestañas analíticas con exportador CSV)
 │   ├── util/                   # Utilidades de seguridad (HashUtil SHA-256)
-│   └── test/                   # Suite de pruebas automatizadas (AppTestSuite)
+│   └── test/                   # Suites de pruebas automatizadas:
+│       ├── AppTestSuite.java (Suite maestra integral - 30 pruebas)
+│       ├── TestVerificacionFase6.java (Reportes, auditoría y roles - 24 pruebas)
+│       ├── TestVerificacionFase5.java (Kardex, trazabilidad - 8 pruebas)
+│       └── TestVerificacionS4.java (Transaccionalidad - 6 pruebas)
 ├── lib/
-│   └── sqlite-jdbc-3.41.2.1.jar
-├── sigeiv_volcano.db           # Base de datos relacional SQLite
-├── package.bat                 # Script de empaquetado jpackage / standalone
+│   ├── sqlite-jdbc-3.41.2.1.jar
+│   └── postgresql-42.7.13.jar
+├── config.properties           # Credenciales y pooler de conexión Supabase
+├── sigeiv_volcano.db           # Base de datos relacional local (Fallback)
+├── SIGEIV-Volcano.jar          # Ejecutable empaquetado autónomo
+├── package.bat                 # Script de compilación, testing y distribución jpackage
 └── README.md
 ```
 
@@ -55,33 +80,42 @@ APP/
 
 #### 1. Compilar todo el codigo fuente
 ```bash
-javac --release 17 -encoding UTF-8 -d bin -cp "lib/sqlite-jdbc-3.41.2.1.jar" src/com/sigeiv/modelo/*.java src/com/sigeiv/util/*.java src/com/sigeiv/dao/*.java src/com/sigeiv/controlador/*.java src/com/sigeiv/vista/*.java src/com/sigeiv/test/*.java
+javac --release 17 -encoding UTF-8 -d bin -cp "lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" src/com/sigeiv/modelo/*.java src/com/sigeiv/util/*.java src/com/sigeiv/dao/*.java src/com/sigeiv/controlador/*.java src/com/sigeiv/vista/*.java src/com/sigeiv/test/*.java
 ```
 
-#### 2. Ejecutar la Suite de Pruebas Automatizadas
+#### 2. Ejecutar las Suites de Pruebas Automatizadas
 ```bash
-java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar" com.sigeiv.test.AppTestSuite
+# Suite Maestra (30 pruebas):
+java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" com.sigeiv.test.AppTestSuite
+
+# Suite Fases 6 y 7 (24 pruebas):
+java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" com.sigeiv.test.TestVerificacionFase6
 ```
 
 #### 3. Ejecutar la Aplicacion GUI
 ```bash
-java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar" com.sigeiv.vista.LoginFrame
+# Desde clases compiladas:
+java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" com.sigeiv.vista.LoginFrame
+
+# O directamente desde el JAR empaquetado:
+java -jar SIGEIV-Volcano.jar
 ```
 
-### Credenciales de Prueba por Rol
-| Rol | Usuario | Contrasena | Privilegios |
-|---|---|---|---|
-| **Administrador** | `admin` | `admin123` | Control total del sistema y administracion de usuarios |
-| **Vendedor** | `mauricio` | `vendedor123` | Gestion de clientes, ventas e inventario |
-| **Consultor** | `juan.r` | `consultor123` | Solo lectura: inventario, stock bajo y reportes |
+### Credenciales de Prueba por Rol Jerárquico Oficial
+| ID | Rol Oficial | Usuario | Contraseña | Facultades Principales |
+|:---:|---|---|---|---|
+| **1** | **Administrador / Gerente** | `admin` | `admin123` | Control total, gestión de usuarios, aprobación de ajustes físicos y bajas |
+| **2** | **Jefe de Producción y Calidad** | `mauricio` | `vendedor123` | Certificación y autorización de lotes de ensamble, dictamen técnico devoluciones |
+| **3** | **Encargado de Almacén y Bodega** | `ana.garcia` | `vendedor123` | Radicación de lotes de producción, conteo físico, custodia y despacho |
+| **4** | **Asesor Comercial / Ventas** | `pedro.lopez` | `vendedor123` | Facturación de ventas, emisión de remisiones de despacho y radicación de devoluciones |
+| **5** | **Auditor / Consultor Externo** | `juan.r` | `consultor123` | Fiscalización de sólo lectura: Kardex completo, bitácora forense y reportes analíticos |
 
 ### Modulos del Sistema
-1. **Autenticacion Segura:** Inicio de sesion validado contra base de datos con contrasenas encriptadas SHA-256.
-2. **Gestion de Productos:** CRUD completo con validacion de negocio, filtros por categoria y busqueda interactiva.
-3. **Gestion de Clientes:** CRUD con control de DNI duplicado y busqueda rapida.
-4. **Gestion de Proveedores:** Mantenimiento de empresas aliadas y contactos.
-5. **Gestion de Categorias:** Clasificacion modular del catalogo.
-6. **Ventas y Facturacion:** Carrito de compras reactivo con descuento transaccional atomico (`conn.setAutoCommit(false)` / `commit` / `rollback`) y validacion de disponibilidad de stock.
-7. **Compras y Abastecimiento:** Registro a proveedores con incremento atomico del stock.
-8. **Control de Inventario:** Indicadores en tiempo real (total de productos, stock critico, valorizacion total en dinero).
-9. **Reportes y Estadisticas:** KPIs por rangos de fechas (ventas totales, ingresos acumulados, ticket promedio y top productos mas vendidos).
+1. **Autenticación Segura y Roles (RF-01, RF-02):** Acceso seguro con hash SHA-256, bloqueo preventivo tras 3 intentos fallidos y menú reactivo según privilegios.
+2. **Gestión de Catálogo y Ficha Técnica (RF-04):** Ficha técnica con código SKU, dimensiones de asador, costo estándar de taller y protección contra manipulación manual de stock.
+3. **Movimientos de Almacén y Documentos Soporte (RF-05 a RF-09):** Radicación formal de lotes de producción (`ENT_PROD`), remisiones de venta (`SAL_VENT`), actas de devolución con dictamen (`ENT_DEV`), actas de ajuste físico (`AJU_POS`/`AJU_NEG`) y actas de baja por merma técnica (`SAL_BAJA`).
+4. **Bandeja Centralizada de Autorizaciones (OE3, RNF-05):** Flujo de aprobación digital con segregación estricta de funciones antes de afectar existencias.
+5. **Kardex Multievento y Trazabilidad (RF-10):** Consulta cronológica e inmutable por referencia de producto con cálculo dinámico de saldos físicos y valorizados.
+6. **Monitoreo de Stock y Semaforización Visual (RF-11):** Semáforo cromático tricolor (Verde: Óptimo, Amarillo: Preventivo, Rojo: Crítico/Agotado).
+7. **Reportes Analíticos de Negocio y Auditoría (RF-12):** 5 pestañas analíticas (Ventas comerciales, Valorización de inventario por línea, Rotación de asadores, Historial de bajas técnicas y Bitácora inmutable de auditoría) con exportación a `.csv` compatible con Excel.
+8. **Conectividad Dual Resiliente:** Operación nativa conectada a **Supabase Cloud PostgreSQL** con detección automática y fallback transparente a **SQLite local** si no hay conexión a internet.
