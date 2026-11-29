@@ -65,10 +65,11 @@ public class UsuarioDAO {
      * Fase 2 - RF-02: se reemplaza el DELETE fisico por borrado logico.
      */
     public boolean eliminar(int id) {
-        String sql = "UPDATE usuario SET activo = 0 WHERE id_usuario = ?";
+        String sql = "UPDATE usuario SET activo = ? WHERE id_usuario = ?";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, id);
+            ps.setBoolean(1, false);
+            ps.setInt(2, id);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) { e.printStackTrace(); }
         return false;
@@ -88,10 +89,11 @@ public class UsuarioDAO {
 
     /** Busca un usuario por username (para login) */
     public Usuario buscarPorUsername(String username) {
-        String sql = "SELECT * FROM usuario WHERE username = ? AND activo = 1";
+        String sql = "SELECT * FROM usuario WHERE username = ? AND activo = ?";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, username);
+            ps.setBoolean(2, true);
             ResultSet rs = ps.executeQuery();
             if (rs.next()) return mapear(rs);
         } catch (SQLException e) { e.printStackTrace(); }

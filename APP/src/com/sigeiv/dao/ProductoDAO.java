@@ -7,23 +7,28 @@ import java.util.List;
 
 /**
  * Data Access Object para la entidad Producto.
- * Implementa operaciones CRUD y busquedas avanzadas sobre la tabla 'producto'.
+ * Implementa operaciones CRUD, borrado logico y busquedas avanzadas sobre la tabla 'producto'.
  */
 public class ProductoDAO {
 
     private final ConexionDB conexionDB = ConexionDB.getInstancia();
 
     public boolean insertar(Producto p) {
-        String sql = "INSERT INTO producto (nombre_producto, precio, stock_actual, stock_minimo, id_categoria, id_proveedor, img_url) VALUES (?, ?, ?, ?, ?, ?, ?)";
+        String sql = "INSERT INTO producto (codigo_sku, nombre_producto, dimensiones, costo_estandar, precio, stock_actual, stock_minimo, id_categoria, id_proveedor, img_url, activo) " +
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
-            ps.setString(1, p.getNombreProducto());
-            ps.setDouble(2, p.getPrecio());
-            ps.setInt(3, p.getStockActual());
-            ps.setInt(4, p.getStockMinimo());
-            ps.setInt(5, p.getIdCategoria());
-            ps.setInt(6, p.getIdProveedor());
-            ps.setString(7, p.getImgUrl());
+            ps.setString(1, p.getCodigoSku() != null ? p.getCodigoSku() : "");
+            ps.setString(2, p.getNombreProducto());
+            ps.setString(3, p.getDimensiones() != null ? p.getDimensiones() : "");
+            ps.setDouble(4, p.getCostoEstandar());
+            ps.setDouble(5, p.getPrecio());
+            ps.setInt(6, p.getStockActual());
+            ps.setInt(7, p.getStockMinimo());
+            ps.setInt(8, p.getIdCategoria());
+            ps.setInt(9, p.getIdProveedor());
+            ps.setString(10, p.getImgUrl());
+            ps.setBoolean(11, p.isActivo());
             int filas = ps.executeUpdate();
             if (filas > 0) {
                 ResultSet rs = ps.getGeneratedKeys();
@@ -35,27 +40,35 @@ public class ProductoDAO {
     }
 
     public boolean actualizar(Producto p) {
-        String sql = "UPDATE producto SET nombre_producto=?, precio=?, stock_actual=?, stock_minimo=?, id_categoria=?, id_proveedor=?, img_url=? WHERE id_producto=?";
+        String sql = "UPDATE producto SET codigo_sku=?, nombre_producto=?, dimensiones=?, costo_estandar=?, precio=?, stock_actual=?, stock_minimo=?, id_categoria=?, id_proveedor=?, img_url=?, activo=? WHERE id_producto=?";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, p.getNombreProducto());
-            ps.setDouble(2, p.getPrecio());
-            ps.setInt(3, p.getStockActual());
-            ps.setInt(4, p.getStockMinimo());
-            ps.setInt(5, p.getIdCategoria());
-            ps.setInt(6, p.getIdProveedor());
-            ps.setString(7, p.getImgUrl());
-            ps.setInt(8, p.getIdProducto());
+            ps.setString(1, p.getCodigoSku() != null ? p.getCodigoSku() : "");
+            ps.setString(2, p.getNombreProducto());
+            ps.setString(3, p.getDimensiones() != null ? p.getDimensiones() : "");
+            ps.setDouble(4, p.getCostoEstandar());
+            ps.setDouble(5, p.getPrecio());
+            ps.setInt(6, p.getStockActual());
+            ps.setInt(7, p.getStockMinimo());
+            ps.setInt(8, p.getIdCategoria());
+            ps.setInt(9, p.getIdProveedor());
+            ps.setString(10, p.getImgUrl());
+            ps.setBoolean(11, p.isActivo());
+            ps.setInt(12, p.getIdProducto());
             return ps.executeUpdate() > 0;
         } catch (SQLException e) { e.printStackTrace(); }
         return false;
     }
 
+    /**
+     * Borrado logico del producto (RF-04): activo = false.
+     */
     public boolean eliminar(int id) {
-        String sql = "DELETE FROM producto WHERE id_producto = ?";
+        String sql = "UPDATE producto SET activo = ? WHERE id_producto = ?";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setInt(1, id);
+            ps.setBoolean(1, false);
+            ps.setInt(2, id);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) { e.printStackTrace(); }
         return false;
@@ -186,8 +199,3 @@ public class ProductoDAO {
         );
     }
 }
-
-
-
-
-
