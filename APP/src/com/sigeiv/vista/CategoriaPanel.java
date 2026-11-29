@@ -14,7 +14,7 @@ import java.util.List;
  * Panel de gestion de Categorias con CRUD completo.
  * Consume CategoriaController bajo arquitectura estricta MVC.
  */
-public class CategoriaPanel extends JPanel {
+public class CategoriaPanel extends JPanel implements Refrescable {
 
     private final UsuarioController usuarioCtrl;
     private final CategoriaController categoriaCtrl = new CategoriaController();
@@ -54,7 +54,7 @@ public class CategoriaPanel extends JPanel {
             if (!e.getValueIsAdjusting() && tabla.getSelectedRow() >= 0) cargarSeleccion();
         });
         JScrollPane scroll = new JScrollPane(tabla);
-        scroll.getViewport().setBackground(MainFrame.COLOR_PANEL);
+        ProductoPanel.estilizarScroll(scroll);
         scroll.setBorder(new LineBorder(MainFrame.COLOR_BORDE, 1, true));
         add(scroll, BorderLayout.CENTER);
 
@@ -103,7 +103,7 @@ public class CategoriaPanel extends JPanel {
         btnNuevo = ProductoPanel.crearBoton("Nuevo", MainFrame.COLOR_PRIMARIO);
         btnGuardar = ProductoPanel.crearBoton("Guardar", MainFrame.COLOR_EXITO);
         btnEliminar = ProductoPanel.crearBoton("Eliminar", MainFrame.COLOR_ERROR);
-        btnLimpiar = ProductoPanel.crearBoton("Limpiar", MainFrame.COLOR_TEXTO_SEC);
+        btnLimpiar = ProductoPanel.crearBoton("Limpiar", new Color(85, 88, 108));
         panelBtns.add(btnNuevo); panelBtns.add(btnGuardar);
         panelBtns.add(btnEliminar); panelBtns.add(btnLimpiar);
         panelForm.add(panelBtns);
@@ -118,6 +118,11 @@ public class CategoriaPanel extends JPanel {
         btnEliminar.addActionListener(e -> eliminar());
 
         add(panelForm, BorderLayout.EAST);
+    }
+
+    @Override
+    public void refrescarDatos() {
+        cargarTabla();
     }
 
     private void cargarTabla() {

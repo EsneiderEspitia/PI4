@@ -2,15 +2,24 @@ package com.sigeiv.controlador;
 
 import com.sigeiv.dao.ProductoDAO;
 import com.sigeiv.modelo.Producto;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Controlador de logica de negocio para el Control y Auditoria de Inventario.
- * Calcula valorizaciones, estados criticos y metricas de stock.
+ * Calcula valorizaciones, estados criticos y metricas de stock con optimizacion en memoria.
  */
 public class InventarioController {
 
     private final ProductoDAO productoDAO;
+
+    public static class MetricasInventario {
+        public int totalProductos;
+        public int totalOptimo;
+        public int totalPreventivo;
+        public int totalCritico;
+        public double valorTotal;
+    }
 
     public InventarioController() {
         this.productoDAO = new ProductoDAO();
@@ -33,6 +42,40 @@ public class InventarioController {
 
     public int obtenerTotalStockBajo() {
         return productoDAO.productosStockBajo().size();
+    }
+
+    /**
+     * Calcula métricas completas de inventario en una única pasada en memoria (0 consultas adicionales).
+     */
+    public MetricasInventario calcularMetricas(List<Producto> productos) {
+        MetricasInventario m = new MetricasInventario();
+        if (productos == null) return m;
+        m.totalProductos = productos.size();
+        for (Producto p : productos) {
+            m.valorTotal += (p.getPrecio() * p.getStockActual());
+            String sem = determinarEstadoSemaforo(p);
+            if ("OPTIMO".equals(sem)) m.totalOptimo++;
+            else if ("PREVENTIVO".equals(sem)) m.totalPreventivo++;
+            else if ("CRITICO".equals(sem)) m.totalCritico++;
+        }
+        return m;
+    }
+
+    /**
+     * Filtra una lista de productos en memoria según el semáforo sin consultar la BD.
+     */
+    public List<Producto> filtrarListaPorSemaforo(List<Producto> origen, String estadoFiltro) {
+        if (origen == null) return new ArrayList<>();
+        if (estadoFiltro == null || "TODOS".equalsIgnoreCase(estadoFiltro)) {
+            return new ArrayList<>(origen);
+        }
+        List<Producto> filtrados = new ArrayList<>();
+        for (Producto p : origen) {
+            if (estadoFiltro.equalsIgnoreCase(determinarEstadoSemaforo(p))) {
+                filtrados.add(p);
+            }
+        }
+        return filtrados;
     }
 
     /**
@@ -103,11 +146,11 @@ public class InventarioController {
     /**
      * Filtra el inventario por estado del semáforo: "TODOS", "OPTIMO", "PREVENTIVO", "CRITICO".
      */
-    public java.util.List<Producto> filtrarPorSemaforo(String estadoFiltro) {
+    public List<Producto> filtrarPorSemaforo(String estadoFiltro) {
         if (estadoFiltro == null || "TODOS".equalsIgnoreCase(estadoFiltro)) {
             return productoDAO.listarTodos();
         }
-        java.util.List<Producto> filtrados = new java.util.ArrayList<>();
+        List<Producto> filtrados = new ArrayList<>();
         for (Producto p : productoDAO.listarTodos()) {
             if (estadoFiltro.equalsIgnoreCase(determinarEstadoSemaforo(p))) {
                 filtrados.add(p);

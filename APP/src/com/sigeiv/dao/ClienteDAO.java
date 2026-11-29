@@ -77,10 +77,11 @@ public class ClienteDAO {
 
     public List<Cliente> buscarPorNombre(String nombre) {
         List<Cliente> lista = new ArrayList<>();
-        String sql = "SELECT * FROM cliente WHERE nombre_cliente LIKE ? ORDER BY nombre_cliente";
+        String sql = "SELECT * FROM cliente WHERE nombre_cliente ILIKE ? OR dni ILIKE ? ORDER BY nombre_cliente";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, "%" + nombre + "%");
+            ps.setString(2, "%" + nombre + "%");
             ResultSet rs = ps.executeQuery();
             while (rs.next()) lista.add(mapear(rs));
         } catch (SQLException e) { e.printStackTrace(); }

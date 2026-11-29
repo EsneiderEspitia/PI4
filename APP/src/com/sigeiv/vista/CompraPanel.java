@@ -16,11 +16,9 @@ import java.util.*;
 
 /**
  * Panel de registro de Compras (abastecimiento de inventario).
- * Permite seleccionar productos, agregar al carrito de compra y procesar la compra.
- * Consume CompraController con transaccion atomica ACID.
- * Acceso restringido: solo Administrador.
+ * Refresca historial y catalogos automaticamente al procesar compra o navegar al modulo.
  */
-public class CompraPanel extends JPanel {
+public class CompraPanel extends JPanel implements Refrescable {
 
     private final UsuarioController usuarioCtrl;
     private final ProductoController productoCtrl = new ProductoController();
@@ -30,12 +28,11 @@ public class CompraPanel extends JPanel {
     private JComboBox<ProveedorItem> cmbProveedor;
     private JComboBox<ProductoItem> cmbProducto;
     private JTextField txtCantidad, txtPrecioUnitario;
-    private JTable tablaCarrito;
-    private DefaultTableModel modeloCarrito;
+    private JTable tablaCarrito, tablaHist;
+    private DefaultTableModel modeloCarrito, modeloHist;
     private JLabel lblTotal;
     private JButton btnAgregar, btnQuitar, btnProcesar;
 
-    // Lista temporal del carrito de compra
     private final java.util.List<Object[]> carrito = new ArrayList<>();
 
     public CompraPanel(UsuarioController ctrl) {
@@ -46,9 +43,15 @@ public class CompraPanel extends JPanel {
         inicializar();
     }
 
+    @Override
+    public void refrescarDatos() {
+        cargarProveedores();
+        cargarProductos();
+        cargarHistorial();
+    }
+
     private void inicializar() {
-        // Titulo
-        JLabel lblTitulo = new JLabel("Registro de Compras");
+        JLabel lblTitulo = new JLabel("Registro de Compras a Proveedores");
         lblTitulo.setFont(new Font("Segoe UI", Font.BOLD, 20));
         lblTitulo.setForeground(MainFrame.COLOR_TEXTO);
 
@@ -57,13 +60,12 @@ public class CompraPanel extends JPanel {
         panelTop.add(lblTitulo, BorderLayout.WEST);
         add(panelTop, BorderLayout.NORTH);
 
-        // Panel izquierdo: Formulario de compra
         JPanel panelIzq = new JPanel();
         panelIzq.setLayout(new BoxLayout(panelIzq, BoxLayout.Y_AXIS));
         panelIzq.setBackground(MainFrame.COLOR_PANEL);
         panelIzq.setBorder(BorderFactory.createCompoundBorder(
             new LineBorder(MainFrame.COLOR_BORDE, 1, true), new EmptyBorder(16, 16, 16, 16)));
-        panelIzq.setPreferredSize(new Dimension(300, 0));
+        panelIzq.setPreferredSize(new Dimension(310, 0));
 
         JLabel lblNuevaCompra = new JLabel("Nueva Compra");
         lblNuevaCompra.setFont(new Font("Segoe UI", Font.BOLD, 14));
@@ -72,7 +74,6 @@ public class CompraPanel extends JPanel {
         panelIzq.add(lblNuevaCompra);
         panelIzq.add(Box.createVerticalStrut(16));
 
-        // Proveedor
         JLabel lblProv = new JLabel("Proveedor:");
         lblProv.setFont(new Font("Segoe UI", Font.PLAIN, 11));
         lblProv.setForeground(MainFrame.COLOR_TEXTO_SEC);
@@ -81,18 +82,13 @@ public class CompraPanel extends JPanel {
         panelIzq.add(Box.createVerticalStrut(3));
 
         cmbProveedor = new JComboBox<>();
-        for (Proveedor p : proveedorCtrl.listarTodos()) {
-            cmbProveedor.addItem(new ProveedorItem(p));
-        }
         ProductoPanel.estilizarCombo(cmbProveedor);
         cmbProveedor.setAlignmentX(Component.LEFT_ALIGNMENT);
-        cmbProveedor.setMaximumSize(new Dimension(300, 30));
-        // Al cambiar de proveedor, se recargan los productos
+        cmbProveedor.setMaximumSize(new Dimension(310, 30));
         cmbProveedor.addActionListener(e -> cargarProductos());
         panelIzq.add(cmbProveedor);
         panelIzq.add(Box.createVerticalStrut(12));
 
-        // Producto
         JLabel lblProd = new JLabel("Producto:");
         lblProd.setFont(new Font("Segoe UI", Font.PLAIN, 11));
         lblProd.setForeground(MainFrame.COLOR_TEXTO_SEC);
@@ -101,14 +97,12 @@ public class CompraPanel extends JPanel {
         panelIzq.add(Box.createVerticalStrut(3));
 
         cmbProducto = new JComboBox<>();
-        cargarProductos();
         ProductoPanel.estilizarCombo(cmbProducto);
         cmbProducto.setAlignmentX(Component.LEFT_ALIGNMENT);
-        cmbProducto.setMaximumSize(new Dimension(300, 30));
+        cmbProducto.setMaximumSize(new Dimension(310, 30));
         panelIzq.add(cmbProducto);
         panelIzq.add(Box.createVerticalStrut(12));
 
-        // Cantidad
         JLabel lblCant = new JLabel("Cantidad:");
         lblCant.setFont(new Font("Segoe UI", Font.PLAIN, 11));
         lblCant.setForeground(MainFrame.COLOR_TEXTO_SEC);
@@ -119,12 +113,11 @@ public class CompraPanel extends JPanel {
         txtCantidad = new JTextField("1");
         ProductoPanel.estilizarCampo(txtCantidad);
         txtCantidad.setAlignmentX(Component.LEFT_ALIGNMENT);
-        txtCantidad.setMaximumSize(new Dimension(300, 30));
+        txtCantidad.setMaximumSize(new Dimension(310, 30));
         panelIzq.add(txtCantidad);
         panelIzq.add(Box.createVerticalStrut(12));
 
-        // Precio Unitario
-        JLabel lblPrecio = new JLabel("Precio Unitario:");
+        JLabel lblPrecio = new JLabel("Costo / Precio Unitario:");
         lblPrecio.setFont(new Font("Segoe UI", Font.PLAIN, 11));
         lblPrecio.setForeground(MainFrame.COLOR_TEXTO_SEC);
         lblPrecio.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -134,34 +127,32 @@ public class CompraPanel extends JPanel {
         txtPrecioUnitario = new JTextField();
         ProductoPanel.estilizarCampo(txtPrecioUnitario);
         txtPrecioUnitario.setAlignmentX(Component.LEFT_ALIGNMENT);
-        txtPrecioUnitario.setMaximumSize(new Dimension(300, 30));
-        // Pre-cargar precio del producto seleccionado
+        txtPrecioUnitario.setMaximumSize(new Dimension(310, 30));
         cmbProducto.addActionListener(e -> {
             ProductoItem item = (ProductoItem) cmbProducto.getSelectedItem();
             if (item != null) {
-                txtPrecioUnitario.setText(String.valueOf(item.producto.getPrecio()));
+                double sugerido = item.producto.getCostoEstandar() > 0 ? item.producto.getCostoEstandar() : item.producto.getPrecio();
+                txtPrecioUnitario.setText(String.valueOf(sugerido));
             }
         });
         panelIzq.add(txtPrecioUnitario);
         panelIzq.add(Box.createVerticalStrut(16));
 
-        // Botones
         btnAgregar = ProductoPanel.crearBoton("Agregar al Carrito", MainFrame.COLOR_PRIMARIO);
         btnAgregar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btnAgregar.setMaximumSize(new Dimension(300, 36));
+        btnAgregar.setMaximumSize(new Dimension(310, 36));
         btnAgregar.addActionListener(e -> agregarAlCarrito());
         panelIzq.add(btnAgregar);
         panelIzq.add(Box.createVerticalStrut(8));
 
         btnQuitar = ProductoPanel.crearBoton("Quitar Seleccionado", MainFrame.COLOR_ERROR);
         btnQuitar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btnQuitar.setMaximumSize(new Dimension(300, 36));
+        btnQuitar.setMaximumSize(new Dimension(310, 36));
         btnQuitar.addActionListener(e -> quitarDelCarrito());
         panelIzq.add(btnQuitar);
 
         panelIzq.add(Box.createVerticalGlue());
 
-        // Total
         lblTotal = new JLabel("Total: $0.00");
         lblTotal.setFont(new Font("Segoe UI", Font.BOLD, 20));
         lblTotal.setForeground(MainFrame.COLOR_EXITO);
@@ -171,20 +162,18 @@ public class CompraPanel extends JPanel {
 
         btnProcesar = ProductoPanel.crearBoton("Procesar Compra", MainFrame.COLOR_EXITO);
         btnProcesar.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btnProcesar.setMaximumSize(new Dimension(300, 40));
+        btnProcesar.setMaximumSize(new Dimension(310, 40));
         btnProcesar.setFont(new Font("Segoe UI", Font.BOLD, 14));
         btnProcesar.addActionListener(e -> procesarCompra());
         panelIzq.add(btnProcesar);
 
-        // Solo admin puede registrar compras
         if (!usuarioCtrl.esAdmin()) {
             btnAgregar.setEnabled(false); btnQuitar.setEnabled(false); btnProcesar.setEnabled(false);
         }
 
         add(panelIzq, BorderLayout.WEST);
 
-        // Tabla carrito
-        String[] cols = {"Producto", "Precio Unit.", "Cantidad", "Subtotal"};
+        String[] cols = {"SKU", "Producto", "Precio Unit.", "Cantidad", "Subtotal"};
         modeloCarrito = new DefaultTableModel(cols, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
@@ -192,50 +181,63 @@ public class CompraPanel extends JPanel {
         ProductoPanel.estilizarTabla(tablaCarrito);
 
         JScrollPane scroll = new JScrollPane(tablaCarrito);
-        scroll.getViewport().setBackground(MainFrame.COLOR_PANEL);
+        ProductoPanel.estilizarScroll(scroll);
         scroll.setBorder(new LineBorder(MainFrame.COLOR_BORDE, 1, true));
         add(scroll, BorderLayout.CENTER);
 
-        // Historial al lado derecho
-        JPanel panelHist = new JPanel(new BorderLayout());
+        JPanel panelHist = new JPanel(new BorderLayout(0, 8));
         panelHist.setBackground(MainFrame.COLOR_PANEL);
         panelHist.setBorder(BorderFactory.createCompoundBorder(
             new LineBorder(MainFrame.COLOR_BORDE, 1, true), new EmptyBorder(12, 12, 12, 12)));
-        panelHist.setPreferredSize(new Dimension(260, 0));
+        panelHist.setPreferredSize(new Dimension(270, 0));
 
-        JLabel lblHist = new JLabel("Ultimas Compras");
+        JLabel lblHist = new JLabel("Últimas Compras");
         lblHist.setFont(new Font("Segoe UI", Font.BOLD, 14));
         lblHist.setForeground(MainFrame.COLOR_PRIMARIO);
         panelHist.add(lblHist, BorderLayout.NORTH);
 
-        DefaultTableModel modeloHist = new DefaultTableModel(new String[]{"ID", "Fecha", "Total"}, 0) {
+        modeloHist = new DefaultTableModel(new String[]{"ID", "Fecha", "Total"}, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
-        JTable tablaHist = new JTable(modeloHist);
+        tablaHist = new JTable(modeloHist);
         ProductoPanel.estilizarTabla(tablaHist);
-        for (Compra c : compraCtrl.listarTodas()) {
-            if (modeloHist.getRowCount() >= 15) break;
-            modeloHist.addRow(new Object[]{
-                c.getIdCompra(),
-                new java.text.SimpleDateFormat("dd/MM/yy HH:mm").format(c.getFecha()),
-                String.format("$%,.2f", c.getTotal())
-            });
-        }
+
         JScrollPane scrollHist = new JScrollPane(tablaHist);
-        scrollHist.getViewport().setBackground(MainFrame.COLOR_PANEL);
+        ProductoPanel.estilizarScroll(scrollHist);
         scrollHist.setBorder(BorderFactory.createEmptyBorder());
         panelHist.add(scrollHist, BorderLayout.CENTER);
         add(panelHist, BorderLayout.EAST);
+    }
+
+    private void cargarProveedores() {
+        if (!carrito.isEmpty()) return;
+        cmbProveedor.removeAllItems();
+        for (Proveedor p : proveedorCtrl.listarTodos()) {
+            cmbProveedor.addItem(new ProveedorItem(p));
+        }
     }
 
     private void cargarProductos() {
         cmbProducto.removeAllItems();
         ProveedorItem prov = (ProveedorItem) cmbProveedor.getSelectedItem();
         if (prov == null) return;
-        
-        java.util.List<Producto> productos = productoCtrl.buscarPorProveedor(prov.proveedor.getIdProveedor());
+
+        List<Producto> productos = productoCtrl.buscarPorProveedor(prov.proveedor.getIdProveedor());
         for (Producto p : productos) {
             cmbProducto.addItem(new ProductoItem(p));
+        }
+    }
+
+    private void cargarHistorial() {
+        modeloHist.setRowCount(0);
+        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("dd/MM/yy HH:mm");
+        for (Compra c : compraCtrl.listarTodas()) {
+            if (modeloHist.getRowCount() >= 20) break;
+            modeloHist.addRow(new Object[]{
+                c.getIdCompra(),
+                sdf.format(c.getFecha()),
+                String.format("$%,.2f", c.getTotal())
+            });
         }
     }
 
@@ -254,6 +256,7 @@ public class CompraPanel extends JPanel {
             double subtotal = precioUnit * cantidad;
             carrito.add(new Object[]{ item.producto, cantidad, precioUnit, subtotal });
             modeloCarrito.addRow(new Object[]{
+                item.producto.getCodigoSku(),
                 item.producto.getNombreProducto(),
                 String.format("$%,.2f", precioUnit),
                 cantidad,
@@ -261,11 +264,9 @@ public class CompraPanel extends JPanel {
             });
             actualizarTotal();
             txtCantidad.setText("1");
-            
-            // Bloquear cambio de proveedor si hay items en el carrito
             cmbProveedor.setEnabled(false);
         } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this, "Cantidad y precio deben ser numeros validos positivos.",
+            JOptionPane.showMessageDialog(this, "Cantidad y precio deben ser números válidos positivos.",
                 "Error", JOptionPane.ERROR_MESSAGE);
         }
     }
@@ -276,11 +277,7 @@ public class CompraPanel extends JPanel {
             carrito.remove(fila);
             modeloCarrito.removeRow(fila);
             actualizarTotal();
-            
-            // Si el carrito queda vacio, permitir cambiar de proveedor
-            if (carrito.isEmpty()) {
-                cmbProveedor.setEnabled(true);
-            }
+            if (carrito.isEmpty()) cmbProveedor.setEnabled(true);
         }
     }
 
@@ -299,7 +296,7 @@ public class CompraPanel extends JPanel {
         ProveedorItem provItem = (ProveedorItem) cmbProveedor.getSelectedItem();
         if (provItem == null) { JOptionPane.showMessageDialog(this, "Selecciona un proveedor."); return; }
 
-        int confirm = JOptionPane.showConfirmDialog(this, "Confirmar la compra?",
+        int confirm = JOptionPane.showConfirmDialog(this, "¿Confirmar la compra e ingresar al Kardex?",
             "Procesar Compra", JOptionPane.YES_NO_OPTION);
         if (confirm != JOptionPane.YES_OPTION) return;
 
@@ -321,22 +318,21 @@ public class CompraPanel extends JPanel {
         if (compraCtrl.procesarCompra(compra, detalles)) {
             JOptionPane.showMessageDialog(this,
                 "Compra #" + compra.getIdCompra() + " procesada exitosamente.\nTotal: $"
-                + String.format("%,.2f", total) + "\nStock actualizado.",
+                + String.format("%,.2f", total) + "\nStock y Kardex actualizados.",
                 "Compra Exitosa", JOptionPane.INFORMATION_MESSAGE);
 
-            // Limpiar carrito
             carrito.clear();
             modeloCarrito.setRowCount(0);
             actualizarTotal();
-            cmbProveedor.setEnabled(true); // Permitir elegir nuevo proveedor para otra compra
+            cmbProveedor.setEnabled(true);
             cargarProductos();
+            cargarHistorial();
         } else {
             JOptionPane.showMessageDialog(this, "Error al registrar la compra.",
                 "Error", JOptionPane.ERROR_MESSAGE);
         }
     }
 
-    // Wrappers para ComboBox
     private static class ProveedorItem {
         Proveedor proveedor;
         ProveedorItem(Proveedor p) { this.proveedor = p; }
@@ -349,14 +345,8 @@ public class CompraPanel extends JPanel {
         Producto producto;
         ProductoItem(Producto p) { this.producto = p; }
         @Override public String toString() {
-            return producto.getNombreProducto() + " - $" + String.format("%,.2f", producto.getPrecio())
-                + " [Stock: " + producto.getStockActual() + "]";
+            return "[" + producto.getCodigoSku() + "] " + producto.getNombreProducto() +
+                   " (Stock: " + producto.getStockActual() + ")";
         }
     }
 }
-
-
-
-
-
-

@@ -7,29 +7,20 @@ import java.util.List;
 
 /**
  * Data Access Object para el Libro Mayor de Kardex (Fase 5 - RF-10, RNF-04).
- * Provee consultas inmutables de trazabilidad sobre la tabla 'kardex' con cruce
- * relacional hacia 'producto', 'movimiento_inventario' y 'usuario'.
+ * Consume la vista analitica oficial vw_kardex_con_autorizaciones en PostgreSQL.
  */
 public class KardexDAO {
 
     private final ConexionDB conexionDB = ConexionDB.getInstancia();
 
     private static final String BASE_SELECT =
-        "SELECT k.id_kardex, k.id_producto, p.nombre_producto, p.codigo_sku, " +
-        "       k.fecha_hora, k.id_movimiento, k.tipo_evento, k.numero_soporte, " +
-        "       k.cantidad_entrada, k.cantidad_salida, k.saldo_stock, " +
-        "       k.costo_unitario, k.costo_total_saldo, " +
-        "       COALESCE(u_rad.nombre_usuario, 'Sistema') AS registrado_por, " +
-        "       COALESCE(u_aut.nombre_usuario, 'Automático / N/A') AS autorizado_por " +
-        "FROM kardex k " +
-        "INNER JOIN producto p ON k.id_producto = p.id_producto " +
-        "LEFT JOIN movimiento_inventario m ON k.id_movimiento = m.id_movimiento " +
-        "LEFT JOIN usuario u_rad ON m.id_usuario_creador = u_rad.id_usuario " +
-        "LEFT JOIN usuario u_aut ON m.id_usuario_autorizador = u_aut.id_usuario ";
+        "SELECT id_kardex, id_producto, nombre_producto, codigo_sku, " +
+        "       fecha_hora, id_movimiento, tipo_evento, numero_soporte, " +
+        "       cantidad_entrada, cantidad_salida, saldo_stock, " +
+        "       costo_unitario, costo_total_saldo, " +
+        "       registrado_por, autorizado_por " +
+        "FROM vw_kardex_con_autorizaciones ";
 
-    /**
-     * Mapea un ResultSet a un objeto Kardex con información relacional completa.
-     */
     private Kardex mapearKardex(ResultSet rs) throws SQLException {
         Kardex k = new Kardex();
         k.setIdKardex(rs.getInt("id_kardex"));
@@ -55,7 +46,7 @@ public class KardexDAO {
      */
     public List<Kardex> listarKardexPorProducto(int idProducto) {
         List<Kardex> lista = new ArrayList<>();
-        String sql = BASE_SELECT + "WHERE k.id_producto = ? ORDER BY k.id_kardex ASC";
+        String sql = BASE_SELECT + "WHERE id_producto = ? ORDER BY id_kardex ASC";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, idProducto);
@@ -75,7 +66,7 @@ public class KardexDAO {
      */
     public List<Kardex> listarTodoKardex() {
         List<Kardex> lista = new ArrayList<>();
-        String sql = BASE_SELECT + "ORDER BY k.id_kardex DESC";
+        String sql = BASE_SELECT + "ORDER BY id_kardex DESC";
         try (Connection conn = conexionDB.getConexion();
              Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
@@ -89,18 +80,19 @@ public class KardexDAO {
     }
 
     /**
-     * Filtra los asientos del Kardex por coincidencia en SKU o Nombre de Producto.
+     * Filtra los asientos del Kardex por coincidencia case-insensitive en SKU, Nombre de Producto o Soporte.
      */
     public List<Kardex> buscarPorSkuONombre(String filtro) {
         List<Kardex> lista = new ArrayList<>();
         String sql = BASE_SELECT +
-                     "WHERE p.codigo_sku LIKE ? OR p.nombre_producto LIKE ? " +
-                     "ORDER BY k.id_kardex DESC";
+                     "WHERE codigo_sku ILIKE ? OR nombre_producto ILIKE ? OR numero_soporte ILIKE ? " +
+                     "ORDER BY id_kardex DESC";
         String pattern = "%" + (filtro != null ? filtro.trim() : "") + "%";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, pattern);
             ps.setString(2, pattern);
+            ps.setString(3, pattern);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     lista.add(mapearKardex(rs));
@@ -112,9 +104,6 @@ public class KardexDAO {
         return lista;
     }
 
-    /**
-     * Calcula la sumatoria acumulada de entradas físicas para un producto.
-     */
     public int obtenerTotalEntradas(int idProducto) {
         String sql = "SELECT COALESCE(SUM(cantidad_entrada), 0) FROM kardex WHERE id_producto = ?";
         try (Connection conn = conexionDB.getConexion();
@@ -129,9 +118,6 @@ public class KardexDAO {
         return 0;
     }
 
-    /**
-     * Calcula la sumatoria acumulada de salidas físicas para un producto.
-     */
     public int obtenerTotalSalidas(int idProducto) {
         String sql = "SELECT COALESCE(SUM(cantidad_salida), 0) FROM kardex WHERE id_producto = ?";
         try (Connection conn = conexionDB.getConexion();
@@ -146,9 +132,6 @@ public class KardexDAO {
         return 0;
     }
 
-    /**
-     * Retorna la cantidad total de asientos inmutables en el Kardex.
-     */
     public int contarAsientosTotales() {
         String sql = "SELECT COUNT(*) FROM kardex";
         try (Connection conn = conexionDB.getConexion();

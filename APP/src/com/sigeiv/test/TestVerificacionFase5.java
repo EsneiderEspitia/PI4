@@ -164,11 +164,9 @@ public class TestVerificacionFase5 {
         // ------------------------------------------------------------------
         // GRUPO 7: Trazabilidad Inmutable en Base de Datos (RNF-04)
         // ------------------------------------------------------------------
-        try (Connection conn = ConexionDB.getInstancia().getConexion();
-             Statement stmt = conn.createStatement()) {
+        try (Connection conn = ConexionDB.getInstancia().getConexion()) {
 
-            // Validar que la tabla 'kardex' tenga las columnas requeridas
-            ResultSet rs = stmt.executeQuery("PRAGMA table_info(kardex)");
+            // Validar que la tabla 'kardex' tenga las columnas requeridas (PostgreSQL / Supabase)
             boolean tieneIdKardex = false;
             boolean tieneIdProd = false;
             boolean tieneCantEnt = false;
@@ -177,15 +175,18 @@ public class TestVerificacionFase5 {
             boolean tieneCostoUnit = false;
             boolean tieneCostoTotal = false;
 
-            while (rs.next()) {
-                String col = rs.getString("name");
-                if ("id_kardex".equalsIgnoreCase(col)) tieneIdKardex = true;
-                if ("id_producto".equalsIgnoreCase(col)) tieneIdProd = true;
-                if ("cantidad_entrada".equalsIgnoreCase(col)) tieneCantEnt = true;
-                if ("cantidad_salida".equalsIgnoreCase(col)) tieneCantSal = true;
-                if ("saldo_stock".equalsIgnoreCase(col)) tieneSaldo = true;
-                if ("costo_unitario".equalsIgnoreCase(col)) tieneCostoUnit = true;
-                if ("costo_total_saldo".equalsIgnoreCase(col)) tieneCostoTotal = true;
+            try (Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT column_name FROM information_schema.columns WHERE table_name = 'kardex'")) {
+                while (rs.next()) {
+                    String col = rs.getString("column_name");
+                    if ("id_kardex".equalsIgnoreCase(col)) tieneIdKardex = true;
+                    if ("id_producto".equalsIgnoreCase(col)) tieneIdProd = true;
+                    if ("cantidad_entrada".equalsIgnoreCase(col)) tieneCantEnt = true;
+                    if ("cantidad_salida".equalsIgnoreCase(col)) tieneCantSal = true;
+                    if ("saldo_stock".equalsIgnoreCase(col)) tieneSaldo = true;
+                    if ("costo_unitario".equalsIgnoreCase(col)) tieneCostoUnit = true;
+                    if ("costo_total_saldo".equalsIgnoreCase(col)) tieneCostoTotal = true;
+                }
             }
 
             assertTrue(tieneIdKardex && tieneIdProd && tieneCantEnt && tieneCantSal && tieneSaldo && tieneCostoUnit && tieneCostoTotal,

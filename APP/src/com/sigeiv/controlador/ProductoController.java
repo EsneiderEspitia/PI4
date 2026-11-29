@@ -50,20 +50,30 @@ public class ProductoController {
         return productoDAO.productosStockBajo();
     }
 
+    public boolean existeSku(String sku, int idExcluir) {
+        return productoDAO.existeSku(sku, idExcluir);
+    }
+
     /**
-     * Valida las reglas de negocio y registra un nuevo producto.
+     * Valida las reglas de negocio (RF-04) y registra un nuevo producto.
      */
     public boolean guardar(Producto p) {
         if (!validarProducto(p)) return false;
+        if (p.getCodigoSku().isEmpty() || productoDAO.existeSku(p.getCodigoSku(), 0)) {
+            return false;
+        }
         return productoDAO.insertar(p);
     }
 
     /**
-     * Valida las reglas de negocio y actualiza un producto existente.
+     * Valida las reglas de negocio (RF-04) y actualiza un producto existente.
      */
     public boolean actualizar(Producto p) {
         if (p == null || p.getIdProducto() <= 0) return false;
         if (!validarProducto(p)) return false;
+        if (p.getCodigoSku().isEmpty() || productoDAO.existeSku(p.getCodigoSku(), p.getIdProducto())) {
+            return false;
+        }
         return productoDAO.actualizar(p);
     }
 
@@ -75,6 +85,7 @@ public class ProductoController {
     private boolean validarProducto(Producto p) {
         if (p == null) return false;
         if (p.getNombreProducto() == null || p.getNombreProducto().trim().isEmpty()) return false;
+        if (p.getCostoEstandar() < 0) return false;
         if (p.getPrecio() < 0) return false;
         if (p.getStockActual() < 0) return false;
         if (p.getStockMinimo() < 0) return false;
