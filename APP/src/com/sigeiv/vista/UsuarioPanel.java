@@ -176,7 +176,7 @@ public class UsuarioPanel extends JPanel {
         });
 
         JScrollPane scroll = new JScrollPane(tablaUsuarios);
-        scroll.getViewport().setBackground(MainFrame.COLOR_PANEL);
+        ProductoPanel.estilizarScroll(scroll);
         scroll.setBorder(new LineBorder(MainFrame.COLOR_BORDE, 1, true));
         panelTabla.add(scroll, BorderLayout.CENTER);
 

@@ -58,8 +58,8 @@ APP/
 │   ├── vista/                  # Paneles interactivos Swing desacoplados:
 │   │   ├── LoginFrame.java (Bloqueo preventivo tras 3 intentos)
 │   │   ├── MainFrame.java (Sidebar dinámico por rol)
-│   │   ├── ProductoPanel.java (Ficha técnica y stock no editable)
-│   │   ├── MovimientoInventarioPanel.java (4 pestañas de documentos soporte)
+│   │   ├── ProductoPanel.java (Ficha técnica completa SKU/dimensiones/costo y stock protegido)
+│   │   ├── MovimientoInventarioPanel.java (5 pestañas: Producción, Devolución, Ajuste SP, Baja, Historial)
 │   │   ├── AutorizacionesPanel.java (Bandeja de aprobación y rechazo)
 │   │   ├── KardexPanel.java (Visor interactivo con saldos valorizados)
 │   │   ├── InventarioPanel.java (Semaforización tricolor optimizada)

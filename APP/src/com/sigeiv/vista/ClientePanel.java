@@ -71,7 +71,7 @@ public class ClientePanel extends JPanel {
         });
 
         JScrollPane scroll = new JScrollPane(tabla);
-        scroll.getViewport().setBackground(MainFrame.COLOR_PANEL);
+        ProductoPanel.estilizarScroll(scroll);
         scroll.setBorder(new LineBorder(MainFrame.COLOR_BORDE, 1, true));
         add(scroll, BorderLayout.CENTER);
 
@@ -109,7 +109,7 @@ public class ClientePanel extends JPanel {
         btnNuevo = ProductoPanel.crearBoton("Nuevo", MainFrame.COLOR_PRIMARIO);
         btnGuardar = ProductoPanel.crearBoton("Guardar", MainFrame.COLOR_EXITO);
         btnEliminar = ProductoPanel.crearBoton("Eliminar", MainFrame.COLOR_ERROR);
-        btnLimpiar = ProductoPanel.crearBoton("Limpiar", MainFrame.COLOR_TEXTO_SEC);
+        btnLimpiar = ProductoPanel.crearBoton("Limpiar", new Color(85, 88, 108));
 
         panelBtns.add(btnNuevo); panelBtns.add(btnGuardar);
         panelBtns.add(btnEliminar); panelBtns.add(btnLimpiar);

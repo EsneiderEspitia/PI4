@@ -482,3 +482,312 @@ FROM categoria c
 LEFT JOIN producto p ON c.id_categoria = p.id_categoria AND p.activo = TRUE
 GROUP BY c.id_categoria, c.nombre_categoria
 ORDER BY valor_total_precio_comercial DESC;
+
+-- Vista 4: Kardex consolidado con autorizaciones y trazabilidad completa (SCE2.19 - PDF S4)
+CREATE OR REPLACE VIEW vw_kardex_con_autorizaciones AS
+SELECT 
+    k.id_kardex,
+    k.id_producto,
+    p.codigo_sku,
+    p.nombre_producto,
+    c.nombre_categoria,
+    k.fecha_hora,
+    k.id_movimiento,
+    k.tipo_evento,
+    k.numero_soporte,
+    k.cantidad_entrada,
+    k.cantidad_salida,
+    k.saldo_stock,
+    k.costo_unitario,
+    k.costo_total_saldo,
+    COALESCE(u_rad.nombre_usuario, 'Sistema') AS registrado_por,
+    COALESCE(u_aut.nombre_usuario, 'Automático / N/A') AS autorizado_por,
+    COALESCE(m.estado_autorizacion, 'APROBADO') AS estado_autorizacion,
+    m.fecha_autorizacion
+FROM kardex k
+INNER JOIN producto p ON k.id_producto = p.id_producto
+LEFT JOIN categoria c ON p.id_categoria = c.id_categoria
+LEFT JOIN movimiento_inventario m ON k.id_movimiento = m.id_movimiento
+LEFT JOIN usuario u_rad ON m.id_usuario_creador = u_rad.id_usuario
+LEFT JOIN usuario u_aut ON m.id_usuario_autorizador = u_aut.id_usuario
+ORDER BY k.id_kardex DESC;
+
+-- ==============================================================================
+-- TRIGGERS Y PROCEDIMIENTOS ALMACENADOS TRANSACCIONALES (SCE2.19 - PDF S4)
+-- ==============================================================================
+
+CREATE OR REPLACE FUNCTION fn_trg_auditoria_autorizaciones()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_accion VARCHAR(50);
+    v_cod_tipo VARCHAR(20);
+    v_detalle TEXT;
+BEGIN
+    IF (OLD.estado_autorizacion IS DISTINCT FROM NEW.estado_autorizacion)
+       AND (NEW.estado_autorizacion IN ('APROBADO', 'RECHAZADO')) THEN
+
+        SELECT codigo_movimiento INTO v_cod_tipo
+        FROM tipo_movimiento
+        WHERE id_tipo_movimiento = NEW.id_tipo_movimiento;
+
+        IF NEW.estado_autorizacion = 'APROBADO' THEN
+            v_accion := 'AUTORIZACION';
+            v_detalle := 'Autorizacion formal del documento soporte ' || NEW.numero_documento_soporte ||
+                         ' (' || COALESCE(v_cod_tipo, 'MOV') || '). Stock impactado y Kardex asentado.';
+        ELSE
+            v_accion := 'RECHAZO';
+            v_detalle := 'Rechazo del documento soporte ' || NEW.numero_documento_soporte ||
+                         ' (' || COALESCE(v_cod_tipo, 'MOV') || '). Observaciones: ' || COALESCE(NEW.observaciones, 'Sin observaciones');
+        END IF;
+
+        INSERT INTO auditoria (fecha_hora, id_usuario, accion, tabla_afectada, id_registro_afectado, detalle)
+        VALUES (
+            CURRENT_TIMESTAMP,
+            COALESCE(NEW.id_usuario_autorizador, NEW.id_usuario_creador),
+            v_accion,
+            'movimiento_inventario',
+            NEW.id_movimiento,
+            v_detalle
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER trg_auditoria_autorizaciones
+AFTER UPDATE ON movimiento_inventario
+FOR EACH ROW
+EXECUTE FUNCTION fn_trg_auditoria_autorizaciones();
+
+CREATE OR REPLACE FUNCTION sp_solicitar_ajuste_inventario(
+    p_id_producto INT,
+    p_conteo_fisico INT,
+    p_id_usuario_creador INT,
+    p_observaciones TEXT,
+    p_numero_doc VARCHAR DEFAULT NULL
+)
+RETURNS TABLE (
+    id_movimiento_creado INT,
+    numero_documento_generado VARCHAR,
+    tipo_ajuste VARCHAR,
+    discrepancia INT
+) AS $$
+DECLARE
+    v_stock_actual INT;
+    v_costo_estandar NUMERIC(10,2);
+    v_sku VARCHAR(50);
+    v_nombre VARCHAR(150);
+    v_diferencia INT;
+    v_tipo_ajuste VARCHAR(20);
+    v_doc_num VARCHAR(50);
+    v_id_tipo_ajuste INT;
+    v_id_mov INT;
+    v_obs_final TEXT;
+BEGIN
+    IF p_conteo_fisico < 0 THEN
+        RAISE EXCEPTION 'El conteo fisico no puede ser negativo (%).', p_conteo_fisico;
+    END IF;
+
+    SELECT stock_actual, costo_estandar, codigo_sku, nombre_producto
+    INTO v_stock_actual, v_costo_estandar, v_sku, v_nombre
+    FROM producto
+    WHERE id_producto = p_id_producto AND activo = TRUE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'El producto ID % no existe o se encuentra inactivo.', p_id_producto;
+    END IF;
+
+    IF p_conteo_fisico = v_stock_actual THEN
+        RAISE EXCEPTION 'No existe discrepancia para ajustar: conteo fisico (%) coincide con stock en sistema (%).', p_conteo_fisico, v_stock_actual;
+    END IF;
+
+    IF p_conteo_fisico > v_stock_actual THEN
+        v_diferencia := p_conteo_fisico - v_stock_actual;
+        v_tipo_ajuste := 'SOBRANTE';
+    ELSE
+        v_diferencia := v_stock_actual - p_conteo_fisico;
+        v_tipo_ajuste := 'FALTANTE';
+    END IF;
+
+    SELECT id_tipo_movimiento INTO v_id_tipo_ajuste
+    FROM tipo_movimiento
+    WHERE codigo_movimiento = 'AJU_FISI';
+
+    IF v_id_tipo_ajuste IS NULL THEN
+        RAISE EXCEPTION 'Tipo de movimiento AJU_FISI no configurado en base de datos.';
+    END IF;
+
+    IF p_numero_doc IS NULL OR TRIM(p_numero_doc) = '' THEN
+        v_doc_num := 'ACTA-AJU-' || TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDD-HH24MISS');
+    ELSE
+        v_doc_num := TRIM(p_numero_doc);
+    END IF;
+
+    v_obs_final := '[TIPO_AJUSTE: ' || v_tipo_ajuste || ' | Sistema: ' || v_stock_actual ||
+                   ' -> Conteo Fisico: ' || p_conteo_fisico || '] ' || COALESCE(TRIM(p_observaciones), 'Conteo fisico periodico');
+
+    INSERT INTO movimiento_inventario (
+        numero_documento_soporte, fecha_hora, id_tipo_movimiento,
+        id_usuario_creador, estado_autorizacion, observaciones
+    ) VALUES (
+        v_doc_num, CURRENT_TIMESTAMP, v_id_tipo_ajuste,
+        p_id_usuario_creador, 'PENDIENTE', v_obs_final
+    ) RETURNING id_movimiento INTO v_id_mov;
+
+    INSERT INTO detalle_movimiento (
+        id_movimiento, id_producto, cantidad, costo_unitario, saldo_resultante
+    ) VALUES (
+        v_id_mov, p_id_producto, v_diferencia, COALESCE(v_costo_estandar, 0), p_conteo_fisico
+    );
+
+    INSERT INTO auditoria (fecha_hora, id_usuario, accion, tabla_afectada, id_registro_afectado, detalle)
+    VALUES (
+        CURRENT_TIMESTAMP, p_id_usuario_creador, 'CREACION', 'movimiento_inventario', v_id_mov,
+        'Radicacion de Acta de Ajuste Fisico ' || v_doc_num || ' (' || v_tipo_ajuste || ' de ' || v_diferencia || ' uds. en ' || v_sku || '). Estado: PENDIENTE.'
+    );
+
+    RETURN QUERY SELECT v_id_mov, v_doc_num, v_tipo_ajuste, v_diferencia;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE FUNCTION sp_autorizar_movimiento_inventario(
+    p_id_movimiento INT,
+    p_id_usuario_autorizador INT
+)
+RETURNS BOOLEAN AS $$
+DECLARE
+    v_estado VARCHAR(20);
+    v_num_doc VARCHAR(50);
+    v_cod_tipo VARCHAR(20);
+    v_naturaleza VARCHAR(20);
+    v_obs TEXT;
+    v_id_rol INT;
+    v_puede_autorizar BOOLEAN;
+    v_rol_valido BOOLEAN := FALSE;
+    v_det RECORD;
+    v_stock_actual INT;
+    v_nuevo_stock INT;
+    v_cant_ent INT;
+    v_cant_sal INT;
+BEGIN
+    SELECT id_rol, puede_autorizar INTO v_id_rol, v_puede_autorizar
+    FROM usuario
+    WHERE id_usuario = p_id_usuario_autorizador AND activo = TRUE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Usuario autorizador ID % no encontrado o inactivo.', p_id_usuario_autorizador;
+    END IF;
+
+    IF NOT (COALESCE(v_puede_autorizar, FALSE) OR v_id_rol = 1) THEN
+        RAISE EXCEPTION 'Usuario sin facultades de autorizacion (puede_autorizar = false).';
+    END IF;
+
+    SELECT m.estado_autorizacion, m.numero_documento_soporte, m.observaciones,
+           t.codigo_movimiento, t.naturaleza_afectacion
+    INTO v_estado, v_num_doc, v_obs, v_cod_tipo, v_naturaleza
+    FROM movimiento_inventario m
+    JOIN tipo_movimiento t ON m.id_tipo_movimiento = t.id_tipo_movimiento
+    WHERE m.id_movimiento = p_id_movimiento
+    FOR UPDATE OF m;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'El movimiento de inventario N.% no existe.', p_id_movimiento;
+    END IF;
+
+    IF UPPER(v_estado) <> 'PENDIENTE' THEN
+        RAISE EXCEPTION 'El documento % ya fue procesado anteriormente (Estado: %).', v_num_doc, v_estado;
+    END IF;
+
+    IF UPPER(v_cod_tipo) IN ('ENT_PROD', 'DEV_CLIE') THEN
+        v_rol_valido := (v_id_rol IN (1, 2));
+    ELSIF UPPER(v_cod_tipo) IN ('AJU_FISI', 'BAJ_MERM') THEN
+        v_rol_valido := (v_id_rol = 1);
+    ELSIF UPPER(v_cod_tipo) = 'SAL_VENT' THEN
+        v_rol_valido := (v_id_rol IN (1, 4));
+    ELSE
+        v_rol_valido := (v_id_rol = 1);
+    END IF;
+
+    IF NOT v_rol_valido THEN
+        RAISE EXCEPTION 'Control Interno: El rol % no esta autorizado para aprobar documentos de tipo % (%).', v_id_rol, v_cod_tipo, v_num_doc;
+    END IF;
+
+    FOR v_det IN
+        SELECT d.id_detalle_movimiento, d.id_producto, d.cantidad, d.costo_unitario, d.saldo_resultante,
+               p.stock_actual, p.nombre_producto, p.codigo_sku
+        FROM detalle_movimiento d
+        JOIN producto p ON d.id_producto = p.id_producto
+        WHERE d.id_movimiento = p_id_movimiento
+        FOR UPDATE OF p
+    LOOP
+        v_stock_actual := v_det.stock_actual;
+        v_cant_ent := 0;
+        v_cant_sal := 0;
+
+        IF UPPER(v_naturaleza) = 'SALIDA' OR UPPER(v_cod_tipo) IN ('SAL_VENT', 'BAJ_MERM') THEN
+            IF v_stock_actual < v_det.cantidad THEN
+                RAISE EXCEPTION 'Stock insuficiente para el asador [%] %. Disponible: %, Solicitado: %.',
+                    v_det.codigo_sku, v_det.nombre_producto, v_stock_actual, v_det.cantidad;
+            END IF;
+            v_nuevo_stock := v_stock_actual - v_det.cantidad;
+            v_cant_sal := v_det.cantidad;
+        ELSIF UPPER(v_naturaleza) = 'ENTRADA' OR UPPER(v_cod_tipo) IN ('ENT_PROD', 'DEV_CLIE') THEN
+            v_nuevo_stock := v_stock_actual + v_det.cantidad;
+            v_cant_ent := v_det.cantidad;
+        ELSE
+            IF POSITION('SOBRANTE' IN UPPER(COALESCE(v_obs, ''))) > 0 THEN
+                v_nuevo_stock := v_stock_actual + v_det.cantidad;
+                v_cant_ent := v_det.cantidad;
+            ELSIF POSITION('FALTANTE' IN UPPER(COALESCE(v_obs, ''))) > 0 THEN
+                IF v_stock_actual < v_det.cantidad THEN
+                    RAISE EXCEPTION 'Stock insuficiente para aplicar faltante en [%] %. Disponible: %, Faltante: %.',
+                        v_det.codigo_sku, v_det.nombre_producto, v_stock_actual, v_det.cantidad;
+                END IF;
+                v_nuevo_stock := v_stock_actual - v_det.cantidad;
+                v_cant_sal := v_det.cantidad;
+            ELSIF v_det.saldo_resultante IS NOT NULL AND v_det.saldo_resultante = (v_stock_actual - v_det.cantidad) THEN
+                v_nuevo_stock := v_det.saldo_resultante;
+                v_cant_sal := v_det.cantidad;
+            ELSIF v_det.saldo_resultante IS NOT NULL AND v_det.saldo_resultante = (v_stock_actual + v_det.cantidad) THEN
+                v_nuevo_stock := v_det.saldo_resultante;
+                v_cant_ent := v_det.cantidad;
+            ELSE
+                v_nuevo_stock := v_det.cantidad;
+                IF v_nuevo_stock >= v_stock_actual THEN
+                    v_cant_ent := v_nuevo_stock - v_stock_actual;
+                ELSE
+                    v_cant_sal := v_stock_actual - v_nuevo_stock;
+                END IF;
+            END IF;
+        END IF;
+
+        UPDATE producto
+        SET stock_actual = v_nuevo_stock
+        WHERE id_producto = v_det.id_producto;
+
+        UPDATE detalle_movimiento
+        SET saldo_resultante = v_nuevo_stock
+        WHERE id_detalle_movimiento = v_det.id_detalle_movimiento;
+
+        INSERT INTO kardex (
+            id_producto, fecha_hora, id_movimiento, tipo_evento, numero_soporte,
+            cantidad_entrada, cantidad_salida, saldo_stock, costo_unitario, costo_total_saldo
+        ) VALUES (
+            v_det.id_producto, CURRENT_TIMESTAMP, p_id_movimiento, v_cod_tipo, v_num_doc,
+            v_cant_ent, v_cant_sal, v_nuevo_stock, v_det.costo_unitario, v_nuevo_stock * v_det.costo_unitario
+        );
+    END LOOP;
+
+    UPDATE movimiento_inventario
+    SET estado_autorizacion = 'APROBADO',
+        id_usuario_autorizador = p_id_usuario_autorizador,
+        fecha_autorizacion = CURRENT_TIMESTAMP
+    WHERE id_movimiento = p_id_movimiento;
+
+    RETURN TRUE;
+END;
+$$ LANGUAGE plpgsql;
+
+GRANT SELECT ON vw_kardex_con_autorizaciones TO volcano_app;
+GRANT EXECUTE ON FUNCTION sp_solicitar_ajuste_inventario(INT, INT, INT, TEXT, VARCHAR) TO volcano_app;
+GRANT EXECUTE ON FUNCTION sp_autorizar_movimiento_inventario(INT, INT) TO volcano_app;

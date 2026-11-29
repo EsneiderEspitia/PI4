@@ -10,12 +10,20 @@ import java.util.List;
 
 /**
  * Controlador de lógica de negocio para el Visor de Kardex y Trazabilidad (Fase 5 - RF-10, RF-11).
- * Implementa el patrón MVC desacoplando las vistas Swing de las consultas SQL inmutables.
+ * Calcula métricas consolidadas en memoria evitando consultas redundantes a la base de datos.
  */
 public class KardexController {
 
     private final KardexDAO kardexDAO;
     private final ProductoDAO productoDAO;
+
+    public static class MetricasKardex {
+        public int totalEntradas;
+        public int totalSalidas;
+        public int saldoActual;
+        public double valorizacionSaldo;
+        public double indiceRotacion;
+    }
 
     public KardexController() {
         this.kardexDAO = new KardexDAO();
@@ -27,9 +35,6 @@ public class KardexController {
         this.productoDAO = productoDAO;
     }
 
-    /**
-     * Consulta el historial cronológico oficial de asientos en Kardex para un producto dado (RF-10).
-     */
     public List<Kardex> listarKardexPorProducto(int idProducto) {
         if (idProducto <= 0) {
             return new ArrayList<>();
@@ -37,16 +42,10 @@ public class KardexController {
         return kardexDAO.listarKardexPorProducto(idProducto);
     }
 
-    /**
-     * Lista todos los registros del libro mayor de Kardex en orden descendente.
-     */
     public List<Kardex> listarTodoKardex() {
         return kardexDAO.listarTodoKardex();
     }
 
-    /**
-     * Busca asientos de Kardex por coincidencia de SKU o nombre de producto.
-     */
     public List<Kardex> buscarPorSkuONombre(String filtro) {
         if (filtro == null || filtro.trim().isEmpty()) {
             return kardexDAO.listarTodoKardex();
@@ -55,24 +54,44 @@ public class KardexController {
     }
 
     /**
-     * Obtiene el acumulado total de unidades que han ingresado para un producto (Producción, Devoluciones, Ajustes +).
+     * Calcula todas las metricas del Kardex de un producto a partir de su lista ya cargada.
      */
+    public MetricasKardex calcularMetricasProducto(int idProducto, List<Kardex> movimientos, Producto productoCatalogo) {
+        MetricasKardex m = new MetricasKardex();
+        if (movimientos != null && !movimientos.isEmpty()) {
+            for (Kardex k : movimientos) {
+                m.totalEntradas += k.getCantidadEntrada();
+                m.totalSalidas += k.getCantidadSalida();
+            }
+            Kardex ultimo = movimientos.get(movimientos.size() - 1);
+            m.saldoActual = ultimo.getSaldoStock();
+            m.valorizacionSaldo = ultimo.getCostoTotalSaldo();
+        } else {
+            Producto p = productoCatalogo != null ? productoCatalogo : productoDAO.buscarPorId(idProducto);
+            if (p != null) {
+                m.saldoActual = p.getStockActual();
+                double costo = p.getCostoEstandar() > 0 ? p.getCostoEstandar() : p.getPrecio();
+                m.valorizacionSaldo = p.getStockActual() * costo;
+            }
+        }
+        if (m.saldoActual == 0 && m.totalSalidas == 0) {
+            m.indiceRotacion = 0.0;
+        } else {
+            m.indiceRotacion = (double) m.totalSalidas / Math.max(m.saldoActual, 1);
+        }
+        return m;
+    }
+
     public int obtenerTotalEntradas(int idProducto) {
         if (idProducto <= 0) return 0;
         return kardexDAO.obtenerTotalEntradas(idProducto);
     }
 
-    /**
-     * Obtiene el acumulado total de unidades que han salido para un producto (Ventas, Bajas, Ajustes -).
-     */
     public int obtenerTotalSalidas(int idProducto) {
         if (idProducto <= 0) return 0;
         return kardexDAO.obtenerTotalSalidas(idProducto);
     }
 
-    /**
-     * Obtiene el saldo de stock actual registrado en la última línea del Kardex o en el catálogo del producto.
-     */
     public int obtenerSaldoActual(int idProducto) {
         List<Kardex> movimientos = kardexDAO.listarKardexPorProducto(idProducto);
         if (!movimientos.isEmpty()) {
@@ -82,35 +101,25 @@ public class KardexController {
         return p != null ? p.getStockActual() : 0;
     }
 
-    /**
-     * Calcula la valorización contable del saldo en inventario para el producto en el Kardex.
-     */
     public double calcularValorizacionSaldo(int idProducto) {
         List<Kardex> movimientos = kardexDAO.listarKardexPorProducto(idProducto);
         if (!movimientos.isEmpty()) {
             return movimientos.get(movimientos.size() - 1).getCostoTotalSaldo();
         }
         Producto p = productoDAO.buscarPorId(idProducto);
-        return p != null ? (p.getStockActual() * p.getPrecio()) : 0.0;
+        if (p == null) return 0.0;
+        double costo = p.getCostoEstandar() > 0 ? p.getCostoEstandar() : p.getPrecio();
+        return p.getStockActual() * costo;
     }
 
-    /**
-     * Retorna la lista de todos los productos disponibles para poblar el selector de Kardex.
-     */
     public List<Producto> listarProductosDisponibles() {
         return productoDAO.listarTodos();
     }
 
-    /**
-     * Retorna el conteo total de asientos inmutables en el Kardex.
-     */
     public int contarAsientosTotales() {
         return kardexDAO.contarAsientosTotales();
     }
 
-    /**
-     * Calcula el índice de rotación del producto: Unidades Salientes / (Saldo Actual + 1).
-     */
     public double calcularIndiceRotacion(int idProducto) {
         int salidas = obtenerTotalSalidas(idProducto);
         int saldo = obtenerSaldoActual(idProducto);

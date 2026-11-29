@@ -9,15 +9,12 @@ import java.util.List;
 
 /**
  * Controlador de Logica de Negocio para el Subsistema de Movimientos de Inventario,
- * Documentos Soporte y Bandeja de Autorizaciones (Fase 2 / Fase 3 - OE3, RNF-05).
+ * Documentos Soporte y Bandeja de Autorizaciones (Fase 2 / Fase 3 - OE2, OE3, RNF-05).
  */
 public class MovimientoInventarioController {
 
     private final MovimientoInventarioDAO movimientoDAO = new MovimientoInventarioDAO();
 
-    /**
-     * Clase auxiliar de resultado de operacion para desacoplar logica y vista.
-     */
     public static class ResultadoOperacion {
         private final boolean exito;
         private final String mensaje;
@@ -44,27 +41,117 @@ public class MovimientoInventarioController {
         }
     }
 
-    /**
-     * Obtiene el listado de todos los movimientos de inventario en estado PENDIENTE.
-     */
     public List<MovimientoInventario> listarPendientes() {
         return movimientoDAO.listarPendientes();
     }
 
-    /**
-     * Obtiene el detalle de renglones de producto de un movimiento.
-     */
+    public List<MovimientoInventario> listarHistorialReciente(int limite) {
+        return movimientoDAO.listarHistorialMovimientos(limite);
+    }
+
     public List<DetalleMovimiento> obtenerDetalles(int idMovimiento) {
         return movimientoDAO.listarDetalles(idMovimiento);
     }
 
+    public String sugerirNumeroSoporte(String prefijo) {
+        return movimientoDAO.generarNumeroSoporteSugerido(prefijo);
+    }
+
     /**
-     * Valida permisos jerarquicos y autoriza formalmente un documento soporte.
-     * 
-     * Reglas de Negocio Oficiales (Tabla 2 y Seccion 8.3 del README):
-     *  - Lote de Produccion (ENT_PROD) / Devolucion (DEV_CLIE) -> Requiere Jefe de Produccion (2) o Admin (1).
-     *  - Ajuste Fisico (AJU_FISI) / Baja Tecnica (BAJ_MERM)     -> Requiere Administrador / Gerente General (1).
-     *  - Despacho de Venta (SAL_VENT)                           -> Requiere Asesor Comercial (4) o Admin (1).
+     * RF-05: Radica Entrada por Lote de Produccion (ENT_PROD).
+     * Actores facultados para radicar: Admin (1), Jefe Produccion (2), Almacen (3).
+     */
+    public ResultadoOperacion radicarEntradaProduccion(String numDoc, Usuario usuario, String observaciones,
+                                                       List<DetalleMovimiento> detalles) {
+        if (usuario == null || (usuario.getIdRol() != 1 && usuario.getIdRol() != 2 && usuario.getIdRol() != 3)) {
+            return ResultadoOperacion.error("Acceso denegado: Solo Almacén, Producción o Gerencia pueden radicar lotes de producción.");
+        }
+        return radicarDocumentoInterno("ENT_PROD", numDoc, usuario, observaciones, detalles,
+            "Orden de Entrada por Lote de Producción radicada en estado PENDIENTE.\n" +
+            "Requiere aprobación del Jefe de Producción / Calidad en la Bandeja de Autorizaciones.");
+    }
+
+    /**
+     * RF-07: Radica Devolucion de Cliente con Dictamen (DEV_CLIE).
+     * Actores facultados: Admin (1), Jefe Produccion (2), Almacen (3), Asesor Comercial (4).
+     */
+    public ResultadoOperacion radicarDevolucionCliente(String numDoc, Usuario usuario, String observaciones,
+                                                       List<DetalleMovimiento> detalles) {
+        if (usuario == null || usuario.getIdRol() == 5) {
+            return ResultadoOperacion.error("Acceso denegado: El rol Auditor es de solo consulta.");
+        }
+        return radicarDocumentoInterno("DEV_CLIE", numDoc, usuario, observaciones, detalles,
+            "Solicitud de Devolución radicada en estado PENDIENTE.\n" +
+            "Requiere dictamen técnico y aprobación del Jefe de Producción / Calidad.");
+    }
+
+    /**
+     * RF-09: Radica Baja por Merma Tecnica / Averia (BAJ_MERM).
+     * Actores facultados: Admin (1), Jefe Produccion (2), Almacen (3).
+     */
+    public ResultadoOperacion radicarBajaMerma(String numDoc, Usuario usuario, String observaciones,
+                                               List<DetalleMovimiento> detalles) {
+        if (usuario == null || (usuario.getIdRol() != 1 && usuario.getIdRol() != 2 && usuario.getIdRol() != 3)) {
+            return ResultadoOperacion.error("Acceso denegado: Solo Producción, Almacén o Gerencia pueden solicitar bajas técnicas.");
+        }
+        if (observaciones == null || observaciones.trim().length() < 8) {
+            return ResultadoOperacion.error("Debe especificar la causal técnica detallada de la baja (mínimo 8 caracteres).");
+        }
+        return radicarDocumentoInterno("BAJ_MERM", numDoc, usuario, observaciones, detalles,
+            "Acta de Baja por Merma radicada en estado PENDIENTE.\n" +
+            "Requiere aprobación indelegable del Administrador / Gerente General.");
+    }
+
+    /**
+     * RF-08: Solicita Ajuste por Inventario Fisico mediante el Stored Procedure sp_solicitar_ajuste_inventario.
+     * Actores facultados: Admin (1), Encargado de Almacen (3).
+     */
+    public ResultadoOperacion radicarAjusteFisico(int idProducto, int conteoFisico, Usuario usuario,
+                                                  String observaciones, String numDocOpcional) {
+        if (usuario == null || (usuario.getIdRol() != 1 && usuario.getIdRol() != 3)) {
+            return ResultadoOperacion.error("Control Interno: Solo Encargado de Almacén o Administrador pueden radicar actas de conteo físico.");
+        }
+        if (idProducto <= 0) {
+            return ResultadoOperacion.error("Debe seleccionar un producto válido.");
+        }
+        if (conteoFisico < 0) {
+            return ResultadoOperacion.error("El conteo físico no puede ser negativo.");
+        }
+        if (observaciones == null || observaciones.trim().length() < 6) {
+            return ResultadoOperacion.error("Debe documentar la justificación de causa raíz del descuadre físico.");
+        }
+        try {
+            String[] res = movimientoDAO.solicitarAjusteViaSP(idProducto, conteoFisico, usuario.getIdUsuario(), observaciones, numDocOpcional);
+            return ResultadoOperacion.ok(
+                "¡ACTA DE AJUSTE RADICADA MEDIANTE PROCEDIMIENTO ALMACENADO!\n\n" +
+                "Documento Soporte: " + res[1] + "\n" +
+                "Clasificación Automática: " + res[2] + " de " + res[3] + " unidades.\n" +
+                "Estado: PENDIENTE (congelado hasta aprobación indelegable de Gerencia General)."
+            );
+        } catch (Exception e) {
+            return ResultadoOperacion.error("No se pudo radicar el ajuste físico:\n" + e.getMessage());
+        }
+    }
+
+    private ResultadoOperacion radicarDocumentoInterno(String codigoTipo, String numDoc, Usuario usuario,
+                                                       String observaciones, List<DetalleMovimiento> detalles,
+                                                       String mensajeExito) {
+        if (numDoc == null || numDoc.trim().isEmpty()) {
+            return ResultadoOperacion.error("El número de documento soporte es obligatorio.");
+        }
+        if (detalles == null || detalles.isEmpty()) {
+            return ResultadoOperacion.error("Debe incluir al menos un asador/producto en el detalle.");
+        }
+        try {
+            movimientoDAO.registrarMovimientoPendiente(codigoTipo, numDoc.trim(), usuario.getIdUsuario(), observaciones, detalles);
+            return ResultadoOperacion.ok("Documento Soporte " + numDoc.trim() + " registrado.\n\n" + mensajeExito);
+        } catch (Exception e) {
+            return ResultadoOperacion.error("Error al radicar documento:\n" + e.getMessage());
+        }
+    }
+
+    /**
+     * Valida permisos jerarquicos y autoriza formalmente un documento soporte mediante Stored Procedure.
      */
     public ResultadoOperacion autorizarMovimiento(int idMovimiento, Usuario usuarioLogueado) {
         if (usuarioLogueado == null) {
@@ -80,7 +167,6 @@ public class MovimientoInventarioController {
             return ResultadoOperacion.error("El documento ya se encuentra en estado: " + mov.getEstadoAutorizacion());
         }
 
-        // Verificacion de rol jerarquico autorizado segun tipo de movimiento
         String codTipo = mov.getCodigoTipoMovimiento();
         int rolUsuario = usuarioLogueado.getIdRol();
         boolean esAdmin = (rolUsuario == 1);
@@ -94,19 +180,15 @@ public class MovimientoInventarioController {
         boolean rolValido;
 
         if ("ENT_PROD".equalsIgnoreCase(codTipo) || "DEV_CLIE".equalsIgnoreCase(codTipo)) {
-            // Lote de Produccion o Devolucion con Dictamen -> Jefe de Produccion (2) o Admin (1)
             rolValido = esAdmin || (rolUsuario == 2);
             rolRequeridoTexto = "Jefe de Produccion y Calidad o Administrador";
         } else if ("AJU_FISI".equalsIgnoreCase(codTipo) || "BAJ_MERM".equalsIgnoreCase(codTipo)) {
-            // Ajuste Fisico o Baja Tecnica -> Autorizacion indelegable de Gerencia General (1)
             rolValido = esAdmin;
             rolRequeridoTexto = "Administrador / Gerente General (Autorizacion Indelegable)";
         } else if ("SAL_VENT".equalsIgnoreCase(codTipo)) {
-            // Despacho de Venta -> Asesor Comercial (4) o Admin (1)
             rolValido = esAdmin || (rolUsuario == 4);
             rolRequeridoTexto = "Asesor Comercial / Ventas o Administrador";
         } else {
-            // Por defecto, solo Administrador
             rolValido = esAdmin;
             rolRequeridoTexto = "Administrador / Gerente General";
         }
@@ -128,7 +210,8 @@ public class MovimientoInventarioController {
                     "Documento Soporte: " + mov.getNumeroDocumentoSoporte() + "\n" +
                     "Tipo: " + mov.getNombreTipoMovimiento() + "\n" +
                     "Autorizado por: " + usuarioLogueado.getNombreUsuario() + " [" + obtenerNombreRol(rolUsuario) + "]\n\n" +
-                    "El stock fisico en bodega ha sido actualizado y el asiento oficial en Kardex ha quedado registrado."
+                    "El stock fisico en bodega ha sido actualizado, el asiento oficial en Kardex\n" +
+                    "y la pista en Auditoria Forense han quedado sellados en PostgreSQL."
                 );
             } else {
                 return ResultadoOperacion.error("No fue posible completar la autorizacion del documento.");
@@ -159,13 +242,26 @@ public class MovimientoInventarioController {
             return ResultadoOperacion.error("El documento ya no esta en estado PENDIENTE.");
         }
 
-        // Verificacion de roles
         int rolUsuario = usuarioLogueado.getIdRol();
         boolean esAdmin = (rolUsuario == 1);
         boolean puedeAutorizar = usuarioLogueado.isPuedeAutorizar() || esAdmin;
 
         if (!puedeAutorizar) {
             return ResultadoOperacion.error("Tu cuenta no cuenta con permisos para rechazar o emitir dictamenes de documentos soporte.");
+        }
+
+        // Control de jerarquia por tipo de documento tambien al rechazar
+        String codTipo = mov.getCodigoTipoMovimiento();
+        boolean rolValido;
+        if ("ENT_PROD".equalsIgnoreCase(codTipo) || "DEV_CLIE".equalsIgnoreCase(codTipo)) {
+            rolValido = esAdmin || (rolUsuario == 2);
+        } else if ("SAL_VENT".equalsIgnoreCase(codTipo)) {
+            rolValido = esAdmin || (rolUsuario == 4);
+        } else {
+            rolValido = esAdmin;
+        }
+        if (!rolValido) {
+            return ResultadoOperacion.error("Tu rol (" + obtenerNombreRol(rolUsuario) + ") no tiene facultad sobre este tipo de documento soporte.");
         }
 
         try {

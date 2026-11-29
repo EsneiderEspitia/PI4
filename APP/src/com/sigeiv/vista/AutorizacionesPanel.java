@@ -13,39 +13,32 @@ import javax.swing.border.MatteBorder;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Bandeja Centralizada de Autorizaciones Pendientes (Fase 3 - OE3, RNF-05).
- * 
- * Permite a los roles competentes (Gerente/Admin, Jefe de Produccion, Asesor Comercial)
- * revisar y autorizar digitalmente o rechazar con justificacion tecnica los documentos
- * soporte que alteran el inventario fisico y el libro mayor inmutable de Kardex.
+ * Optimizada con cache local de lista pendiente y renderizadores oscuros consistentes.
  */
-public class AutorizacionesPanel extends JPanel {
+public class AutorizacionesPanel extends JPanel implements Refrescable {
 
     private final UsuarioController usuarioCtrl;
     private final MovimientoInventarioController movimientoCtrl = new MovimientoInventarioController();
 
-    // Componentes de la Tabla Superior (Cabeceras)
     private JTable tablaMovimientos;
     private DefaultTableModel modeloMovimientos;
-
-    // Componentes de la Tabla Inferior (Detalles de asadores)
     private JTable tablaDetalles;
     private DefaultTableModel modeloDetalles;
 
-    // Etiquetas de estado e informacion
     private JLabel lblContadorPendientes;
     private JLabel lblDocSeleccionadoInfo;
     private JLabel lblRolRequeridoBadge;
 
-    // Botones de accion
     private JButton btnAutorizar;
     private JButton btnRechazar;
     private JButton btnRefrescar;
 
-    // Movimiento actualmente seleccionado
+    private List<MovimientoInventario> listaPendientesCache = new ArrayList<>();
     private MovimientoInventario movimientoActual;
 
     public AutorizacionesPanel(UsuarioController ctrl) {
@@ -55,13 +48,15 @@ public class AutorizacionesPanel extends JPanel {
         setBorder(new EmptyBorder(16, 16, 16, 16));
 
         inicializarComponentes();
+    }
+
+    @Override
+    public void refrescarDatos() {
         cargarPendientes();
     }
 
     private void inicializarComponentes() {
-        // ==========================================
         // 1. ENCABEZADO SUPERIOR
-        // ==========================================
         JPanel panelHeader = new JPanel(new BorderLayout());
         panelHeader.setOpaque(false);
 
@@ -69,11 +64,11 @@ public class AutorizacionesPanel extends JPanel {
         panelTitulos.setLayout(new BoxLayout(panelTitulos, BoxLayout.Y_AXIS));
         panelTitulos.setOpaque(false);
 
-        JLabel lblTitulo = new JLabel("Bandeja de Autorizaciones Pendientes");
+        JLabel lblTitulo = new JLabel("Bandeja de Autorizaciones Pendientes (OE3)");
         lblTitulo.setFont(new Font("Segoe UI", Font.BOLD, 22));
         lblTitulo.setForeground(MainFrame.COLOR_TEXTO);
 
-        JLabel lblSubtitulo = new JLabel("Flujo jerárquico de control y aprobación de documentos soporte (OE3, RNF-05)");
+        JLabel lblSubtitulo = new JLabel("Flujo jerárquico de control y aprobación de documentos soporte (Procedimiento Almacenado + Trigger Auditoría)");
         lblSubtitulo.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         lblSubtitulo.setForeground(MainFrame.COLOR_TEXTO_SEC);
 
@@ -82,7 +77,6 @@ public class AutorizacionesPanel extends JPanel {
         panelTitulos.add(lblSubtitulo);
         panelHeader.add(panelTitulos, BorderLayout.WEST);
 
-        // Barra derecha de herramientas
         JPanel panelHerramientas = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         panelHerramientas.setOpaque(false);
 
@@ -97,6 +91,7 @@ public class AutorizacionesPanel extends JPanel {
         btnRefrescar = ProductoPanel.crearBoton("Refrescar Bandeja", MainFrame.COLOR_CAMPO);
         btnRefrescar.setForeground(MainFrame.COLOR_TEXTO);
         btnRefrescar.setBorder(BorderFactory.createLineBorder(MainFrame.COLOR_BORDE, 1));
+        btnRefrescar.setPreferredSize(new Dimension(140, 32));
         btnRefrescar.addActionListener(e -> cargarPendientes());
 
         panelHerramientas.add(lblContadorPendientes);
@@ -105,18 +100,18 @@ public class AutorizacionesPanel extends JPanel {
 
         add(panelHeader, BorderLayout.NORTH);
 
-        // ==========================================
-        // 2. CONTENEDOR CENTRAL DIVIDIDO (SPLIT PANE)
-        // ==========================================
+        // 2. CONTENEDOR CENTRAL DIVIDIDO
         JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
         splitPane.setResizeWeight(0.5);
         splitPane.setDividerSize(8);
         splitPane.setBorder(null);
-        splitPane.setOpaque(false);
+        splitPane.setOpaque(true);
+        splitPane.setBackground(MainFrame.COLOR_FONDO);
 
-        // --- SECCION SUPERIOR: TABLA DE DOCUMENTOS SOPORTE ---
+        // --- SECCION SUPERIOR ---
         JPanel panelSuperior = new JPanel(new BorderLayout(0, 8));
-        panelSuperior.setOpaque(false);
+        panelSuperior.setOpaque(true);
+        panelSuperior.setBackground(MainFrame.COLOR_FONDO);
 
         JLabel lblSeccionSup = new JLabel("Documentos Soporte en Estado PENDIENTE:");
         lblSeccionSup.setFont(new Font("Segoe UI", Font.BOLD, 13));
@@ -132,7 +127,6 @@ public class AutorizacionesPanel extends JPanel {
         ProductoPanel.estilizarTabla(tablaMovimientos);
         configurarAnchosColumnasSuperior();
 
-        // Listener de seleccion para cargar detalles
         tablaMovimientos.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 onMovimientoSeleccionado();
@@ -140,17 +134,17 @@ public class AutorizacionesPanel extends JPanel {
         });
 
         JScrollPane scrollSup = new JScrollPane(tablaMovimientos);
+        ProductoPanel.estilizarScroll(scrollSup);
         scrollSup.setBorder(new MatteBorder(1, 1, 1, 1, MainFrame.COLOR_BORDE));
-        scrollSup.getViewport().setBackground(MainFrame.COLOR_FONDO);
         panelSuperior.add(scrollSup, BorderLayout.CENTER);
 
         splitPane.setTopComponent(panelSuperior);
 
-        // --- SECCION INFERIOR: DETALLES DE ASADORES Y ACCIONES ---
+        // --- SECCION INFERIOR ---
         JPanel panelInferior = new JPanel(new BorderLayout(0, 8));
-        panelInferior.setOpaque(false);
+        panelInferior.setOpaque(true);
+        panelInferior.setBackground(MainFrame.COLOR_FONDO);
 
-        // Cabecera de la seccion de detalle
         JPanel panelInfoDetalle = new JPanel(new BorderLayout());
         panelInfoDetalle.setOpaque(false);
 
@@ -166,7 +160,6 @@ public class AutorizacionesPanel extends JPanel {
         panelInfoDetalle.add(lblRolRequeridoBadge, BorderLayout.EAST);
         panelInferior.add(panelInfoDetalle, BorderLayout.NORTH);
 
-        // Tabla de detalles
         String[] colsInf = {"ID Prod.", "Producto", "Código SKU", "Cantidad Solicitada", "Costo Unitario", "Stock en Bodega"};
         modeloDetalles = new DefaultTableModel(colsInf, 0) {
             @Override
@@ -177,32 +170,62 @@ public class AutorizacionesPanel extends JPanel {
         configurarAnchosColumnasInferior();
 
         JScrollPane scrollInf = new JScrollPane(tablaDetalles);
+        ProductoPanel.estilizarScroll(scrollInf);
         scrollInf.setBorder(new MatteBorder(1, 1, 1, 1, MainFrame.COLOR_BORDE));
-        scrollInf.getViewport().setBackground(MainFrame.COLOR_FONDO);
         panelInferior.add(scrollInf, BorderLayout.CENTER);
 
-        // Barra inferior de botones de accion (Autorizar / Rechazar)
-        JPanel panelAcciones = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 10));
+        // Barra inferior de botones de accion
+        JPanel panelAcciones = new JPanel(new BorderLayout());
         panelAcciones.setBackground(MainFrame.COLOR_PANEL);
-        panelAcciones.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, MainFrame.COLOR_BORDE));
+        panelAcciones.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createMatteBorder(1, 0, 0, 0, MainFrame.COLOR_BORDE),
+            new EmptyBorder(8, 12, 8, 12)
+        ));
+
+        JLabel lblNotaSeguridad = new JLabel(usuarioCtrl.puedeAutorizar()
+            ? "Tu usuario tiene facultad de firma digital según su rol jerárquico."
+            : "Modo Seguimiento / Fiscalización: tu rol no autoriza ni rechaza movimientos.");
+        lblNotaSeguridad.setFont(new Font("Segoe UI", Font.ITALIC, 11));
+        lblNotaSeguridad.setForeground(usuarioCtrl.puedeAutorizar() ? MainFrame.COLOR_TEXTO_SEC : MainFrame.COLOR_ALERTA);
+        panelAcciones.add(lblNotaSeguridad, BorderLayout.WEST);
+
+        JPanel panelBotonesAcc = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
+        panelBotonesAcc.setOpaque(false);
 
         btnRechazar = ProductoPanel.crearBoton("Rechazar Documento", MainFrame.COLOR_ERROR);
-        btnRechazar.setPreferredSize(new Dimension(180, 36));
+        btnRechazar.setPreferredSize(new Dimension(175, 36));
         btnRechazar.setEnabled(false);
         btnRechazar.addActionListener(e -> ejecutarRechazo());
 
         btnAutorizar = ProductoPanel.crearBoton("Autorizar Documento", MainFrame.COLOR_EXITO);
-        btnAutorizar.setPreferredSize(new Dimension(190, 36));
+        btnAutorizar.setPreferredSize(new Dimension(185, 36));
         btnAutorizar.setEnabled(false);
         btnAutorizar.addActionListener(e -> ejecutarAutorizacion());
 
-        panelAcciones.add(btnRechazar);
-        panelAcciones.add(btnAutorizar);
+        panelBotonesAcc.add(btnRechazar);
+        panelBotonesAcc.add(btnAutorizar);
+        panelAcciones.add(panelBotonesAcc, BorderLayout.EAST);
+
         panelInferior.add(panelAcciones, BorderLayout.SOUTH);
 
         splitPane.setBottomComponent(panelInferior);
 
         add(splitPane, BorderLayout.CENTER);
+    }
+
+    private DefaultTableCellRenderer crearRendererCentradoOscuro() {
+        return new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object value,
+                    boolean isSelected, boolean hasFocus, int row, int column) {
+                JLabel l = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                l.setOpaque(true);
+                l.setBackground(isSelected ? table.getSelectionBackground() : MainFrame.COLOR_PANEL);
+                l.setForeground(isSelected ? Color.WHITE : MainFrame.COLOR_TEXTO);
+                l.setHorizontalAlignment(SwingConstants.CENTER);
+                return l;
+            }
+        };
     }
 
     private void configurarAnchosColumnasSuperior() {
@@ -211,11 +234,10 @@ public class AutorizacionesPanel extends JPanel {
         tablaMovimientos.getColumnModel().getColumn(1).setPreferredWidth(130);
         tablaMovimientos.getColumnModel().getColumn(2).setPreferredWidth(140);
         tablaMovimientos.getColumnModel().getColumn(3).setPreferredWidth(210);
-        tablaMovimientos.getColumnModel().getColumn(4).setPreferredWidth(160);
+        tablaMovimientos.getColumnModel().getColumn(4).setPreferredWidth(150);
         tablaMovimientos.getColumnModel().getColumn(5).setPreferredWidth(320);
 
-        DefaultTableCellRenderer centrado = new DefaultTableCellRenderer();
-        centrado.setHorizontalAlignment(SwingConstants.CENTER);
+        DefaultTableCellRenderer centrado = crearRendererCentradoOscuro();
         tablaMovimientos.getColumnModel().getColumn(0).setCellRenderer(centrado);
         tablaMovimientos.getColumnModel().getColumn(1).setCellRenderer(centrado);
         tablaMovimientos.getColumnModel().getColumn(2).setCellRenderer(centrado);
@@ -230,8 +252,7 @@ public class AutorizacionesPanel extends JPanel {
         tablaDetalles.getColumnModel().getColumn(4).setPreferredWidth(130);
         tablaDetalles.getColumnModel().getColumn(5).setPreferredWidth(130);
 
-        DefaultTableCellRenderer centrado = new DefaultTableCellRenderer();
-        centrado.setHorizontalAlignment(SwingConstants.CENTER);
+        DefaultTableCellRenderer centrado = crearRendererCentradoOscuro();
         tablaDetalles.getColumnModel().getColumn(0).setCellRenderer(centrado);
         tablaDetalles.getColumnModel().getColumn(2).setCellRenderer(centrado);
         tablaDetalles.getColumnModel().getColumn(3).setCellRenderer(centrado);
@@ -239,9 +260,6 @@ public class AutorizacionesPanel extends JPanel {
         tablaDetalles.getColumnModel().getColumn(5).setCellRenderer(centrado);
     }
 
-    /**
-     * Carga todos los movimientos en estado PENDIENTE en la tabla superior.
-     */
     public void cargarPendientes() {
         modeloMovimientos.setRowCount(0);
         modeloDetalles.setRowCount(0);
@@ -251,8 +269,8 @@ public class AutorizacionesPanel extends JPanel {
         lblDocSeleccionadoInfo.setText("Seleccione un documento superior para visualizar sus asadores");
         lblRolRequeridoBadge.setText("");
 
-        List<MovimientoInventario> pendientes = movimientoCtrl.listarPendientes();
-        for (MovimientoInventario m : pendientes) {
+        listaPendientesCache = movimientoCtrl.listarPendientes();
+        for (MovimientoInventario m : listaPendientesCache) {
             modeloMovimientos.addRow(new Object[]{
                 m.getIdMovimiento(),
                 m.getNumeroDocumentoSoporte(),
@@ -263,7 +281,7 @@ public class AutorizacionesPanel extends JPanel {
             });
         }
 
-        int total = pendientes.size();
+        int total = listaPendientesCache.size();
         lblContadorPendientes.setText(total + (total == 1 ? " documento pendiente" : " documentos pendientes"));
 
         if (total > 0) {
@@ -271,9 +289,6 @@ public class AutorizacionesPanel extends JPanel {
         }
     }
 
-    /**
-     * Se dispara cuando el usuario selecciona un documento en la tabla superior.
-     */
     private void onMovimientoSeleccionado() {
         int fila = tablaMovimientos.getSelectedRow();
         if (fila < 0) {
@@ -287,15 +302,13 @@ public class AutorizacionesPanel extends JPanel {
         }
 
         int idMov = (int) modeloMovimientos.getValueAt(fila, 0);
-        List<MovimientoInventario> pendientes = movimientoCtrl.listarPendientes();
-        movimientoActual = pendientes.stream()
+        movimientoActual = listaPendientesCache.stream()
             .filter(m -> m.getIdMovimiento() == idMov)
             .findFirst()
             .orElse(null);
 
         if (movimientoActual == null) return;
 
-        // Cargar datos de cabecera
         lblDocSeleccionadoInfo.setText(
             "Documento Soporte: " + movimientoActual.getNumeroDocumentoSoporte() +
             "  |  Naturaleza: " + movimientoActual.getNaturalezaAfectacion() +
@@ -303,7 +316,6 @@ public class AutorizacionesPanel extends JPanel {
         );
         lblRolRequeridoBadge.setText("Autorizador Requerido: " + movimientoActual.getRolAutorizadorRequerido());
 
-        // Cargar los renglones de producto (DetalleMovimiento)
         modeloDetalles.setRowCount(0);
         List<DetalleMovimiento> detalles = movimientoCtrl.obtenerDetalles(idMov);
         for (DetalleMovimiento det : detalles) {
@@ -317,31 +329,25 @@ public class AutorizacionesPanel extends JPanel {
             });
         }
 
-        // Habilitar botones de accion
-        btnAutorizar.setEnabled(true);
-        btnRechazar.setEnabled(true);
+        boolean facultado = usuarioCtrl.puedeAutorizar();
+        btnAutorizar.setEnabled(facultado);
+        btnRechazar.setEnabled(facultado);
     }
 
-    /**
-     * Accion del boton [Autorizar Documento].
-     */
     private void ejecutarAutorizacion() {
         if (movimientoActual == null) {
-            JOptionPane.showMessageDialog(this,
-                "Debe seleccionar un documento soporte para autorizar.",
+            JOptionPane.showMessageDialog(this, "Debe seleccionar un documento soporte para autorizar.",
                 "Selección requerida", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
         Usuario usuarioLogueado = usuarioCtrl.getUsuarioLogueado();
         if (usuarioLogueado == null) {
-            JOptionPane.showMessageDialog(this,
-                "No hay una sesión activa de usuario.",
+            JOptionPane.showMessageDialog(this, "No hay una sesión activa de usuario.",
                 "Sesión inválida", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
-        // Confirmacion formal antes de alterar existencias y Kardex
         int confirm = JOptionPane.showConfirmDialog(this,
             "¿Está seguro de AUTORIZAR el documento soporte " + movimientoActual.getNumeroDocumentoSoporte() + "?\n\n" +
             "Tipo: " + movimientoActual.getNombreTipoMovimiento() + "\n" +
@@ -352,62 +358,44 @@ public class AutorizacionesPanel extends JPanel {
             JOptionPane.YES_NO_OPTION,
             JOptionPane.QUESTION_MESSAGE);
 
-        if (confirm != JOptionPane.YES_OPTION) {
-            return;
-        }
+        if (confirm != JOptionPane.YES_OPTION) return;
 
-        // Ejecutar a traves del controlador con validacion de rol jerarquico
         ResultadoOperacion res = movimientoCtrl.autorizarMovimiento(movimientoActual.getIdMovimiento(), usuarioLogueado);
 
         if (res.isExito()) {
-            JOptionPane.showMessageDialog(this,
-                res.getMensaje(),
-                "Documento Autorizado",
-                JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, res.getMensaje(), "Documento Autorizado", JOptionPane.INFORMATION_MESSAGE);
             cargarPendientes();
         } else {
-            JOptionPane.showMessageDialog(this,
-                res.getMensaje(),
-                "Control de Autorizaciones / Advertencia",
-                JOptionPane.WARNING_MESSAGE);
+            JOptionPane.showMessageDialog(this, res.getMensaje(), "Control de Autorizaciones / Advertencia", JOptionPane.WARNING_MESSAGE);
         }
     }
 
-    /**
-     * Accion del boton [Rechazar Documento].
-     */
     private void ejecutarRechazo() {
         if (movimientoActual == null) {
-            JOptionPane.showMessageDialog(this,
-                "Debe seleccionar un documento soporte para rechazar.",
+            JOptionPane.showMessageDialog(this, "Debe seleccionar un documento soporte para rechazar.",
                 "Selección requerida", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
         Usuario usuarioLogueado = usuarioCtrl.getUsuarioLogueado();
         if (usuarioLogueado == null) {
-            JOptionPane.showMessageDialog(this,
-                "No hay una sesión activa de usuario.",
+            JOptionPane.showMessageDialog(this, "No hay una sesión activa de usuario.",
                 "Sesión inválida", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
-        // Solicitar dictamen o motivo de rechazo obligatorio
         String motivo = JOptionPane.showInputDialog(this,
             "Ingrese la justificación técnica o dictamen obligatorio de rechazo\npara el documento " +
             movimientoActual.getNumeroDocumentoSoporte() + ":",
             "Dictamen de Rechazo - SIGEIV Volcano",
             JOptionPane.WARNING_MESSAGE);
 
-        if (motivo == null) {
-            return; // Cancelo el cuadro de dialogo
-        }
+        if (motivo == null) return;
 
         if (motivo.trim().isEmpty()) {
             JOptionPane.showMessageDialog(this,
                 "El dictamen de rechazo no puede estar vacío.\nDebe justificar la causal técnica según la norma del sistema.",
-                "Causal Obligatoria",
-                JOptionPane.ERROR_MESSAGE);
+                "Causal Obligatoria", JOptionPane.ERROR_MESSAGE);
             return;
         }
 
@@ -415,16 +403,10 @@ public class AutorizacionesPanel extends JPanel {
             movimientoActual.getIdMovimiento(), usuarioLogueado, motivo.trim());
 
         if (res.isExito()) {
-            JOptionPane.showMessageDialog(this,
-                res.getMensaje(),
-                "Documento Rechazado",
-                JOptionPane.INFORMATION_MESSAGE);
+            JOptionPane.showMessageDialog(this, res.getMensaje(), "Documento Rechazado", JOptionPane.INFORMATION_MESSAGE);
             cargarPendientes();
         } else {
-            JOptionPane.showMessageDialog(this,
-                res.getMensaje(),
-                "Error al procesar rechazo",
-                JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this, res.getMensaje(), "Error al procesar rechazo", JOptionPane.ERROR_MESSAGE);
         }
     }
 }

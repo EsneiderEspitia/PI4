@@ -13,15 +13,14 @@ import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Panel del Libro Mayor de Kardex y Trazabilidad Inmutable (Fase 5 - RF-10, RNF-04).
- * Permite visualizar el historial cronológico oficial de asientos por producto terminado
- * o de forma global, con desglose de Entradas (+), Salidas (-), Saldos y Valorizaciones.
- * Arquitectura MVC estricta: consume KardexController.
+ * Optimizado a 1 sola consulta por vista de producto y renderizado 100% compatible con tema oscuro.
  */
-public class KardexPanel extends JPanel {
+public class KardexPanel extends JPanel implements Refrescable {
 
     private final UsuarioController usuarioCtrl;
     private final KardexController kardexCtrl = new KardexController();
@@ -37,18 +36,23 @@ public class KardexPanel extends JPanel {
     private JLabel lblValorizacionTotal;
     private JLabel lblIndiceRotacion;
 
+    private List<Producto> productosCache = new ArrayList<>();
+
     public KardexPanel(UsuarioController ctrl) {
         this.usuarioCtrl = ctrl;
         setBackground(MainFrame.COLOR_FONDO);
         setLayout(new BorderLayout(12, 12));
         setBorder(new EmptyBorder(16, 16, 16, 16));
         inicializarUI();
+    }
+
+    @Override
+    public void refrescarDatos() {
         cargarComboProductos();
         cargarDatosKardex();
     }
 
     private void inicializarUI() {
-        // 1. PANEL SUPERIOR: Título y Controles de Filtro
         JPanel panelNorte = new JPanel(new BorderLayout(12, 10));
         panelNorte.setOpaque(false);
 
@@ -57,7 +61,6 @@ public class KardexPanel extends JPanel {
         lblTitulo.setForeground(MainFrame.COLOR_TEXTO);
         panelNorte.add(lblTitulo, BorderLayout.NORTH);
 
-        // Barra de selección y búsqueda
         JPanel panelFiltros = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 6));
         panelFiltros.setBackground(MainFrame.COLOR_PANEL);
         panelFiltros.setBorder(BorderFactory.createCompoundBorder(
@@ -71,29 +74,22 @@ public class KardexPanel extends JPanel {
         panelFiltros.add(lblProd);
 
         cboProductos = new JComboBox<>();
-        cboProductos.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        cboProductos.setPreferredSize(new Dimension(300, 28));
-        cboProductos.setBackground(MainFrame.COLOR_FONDO);
-        cboProductos.setForeground(MainFrame.COLOR_TEXTO);
-        cboProductos.addActionListener(e -> cargarDatosKardex());
+        ProductoPanel.estilizarCombo(cboProductos);
+        cboProductos.setPreferredSize(new Dimension(320, 30));
+        cboProductos.addActionListener(e -> {
+            if (cboProductos.getSelectedItem() != null) cargarDatosKardex();
+        });
         panelFiltros.add(cboProductos);
 
         panelFiltros.add(Box.createHorizontalStrut(10));
 
-        JLabel lblBuscar = new JLabel("Buscar SKU / Nombre:");
+        JLabel lblBuscar = new JLabel("Buscar SKU / Nombre / Soporte:");
         lblBuscar.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         lblBuscar.setForeground(MainFrame.COLOR_TEXTO_SEC);
         panelFiltros.add(lblBuscar);
 
-        txtBuscarSku = new JTextField(15);
-        txtBuscarSku.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        txtBuscarSku.setBackground(MainFrame.COLOR_FONDO);
-        txtBuscarSku.setForeground(MainFrame.COLOR_TEXTO);
-        txtBuscarSku.setCaretColor(MainFrame.COLOR_TEXTO);
-        txtBuscarSku.setBorder(BorderFactory.createCompoundBorder(
-            new LineBorder(MainFrame.COLOR_BORDE, 1),
-            new EmptyBorder(4, 6, 4, 6)
-        ));
+        txtBuscarSku = new JTextField(16);
+        ProductoPanel.estilizarCampo(txtBuscarSku);
         txtBuscarSku.getDocument().addDocumentListener(new DocumentListener() {
             @Override public void insertUpdate(DocumentEvent e) { filtrarPorTexto(); }
             @Override public void removeUpdate(DocumentEvent e) { filtrarPorTexto(); }
@@ -102,21 +98,16 @@ public class KardexPanel extends JPanel {
         panelFiltros.add(txtBuscarSku);
 
         JButton btnRefrescar = ProductoPanel.crearBoton("Actualizar", MainFrame.COLOR_PRIMARIO);
-        btnRefrescar.setPreferredSize(new Dimension(100, 28));
-        btnRefrescar.addActionListener(e -> {
-            cargarComboProductos();
-            cargarDatosKardex();
-        });
+        btnRefrescar.setPreferredSize(new Dimension(110, 30));
+        btnRefrescar.addActionListener(e -> refrescarDatos());
         panelFiltros.add(btnRefrescar);
 
         panelNorte.add(panelFiltros, BorderLayout.SOUTH);
         add(panelNorte, BorderLayout.NORTH);
 
-        // 2. PANEL CENTRAL: Tarjetas de Métricas + Tabla de Asientos
         JPanel panelCentro = new JPanel(new BorderLayout(0, 12));
         panelCentro.setOpaque(false);
 
-        // Tarjetas superiores
         JPanel panelCards = new JPanel(new GridLayout(1, 5, 10, 0));
         panelCards.setOpaque(false);
         panelCards.setPreferredSize(new Dimension(0, 75));
@@ -129,7 +120,6 @@ public class KardexPanel extends JPanel {
 
         panelCentro.add(panelCards, BorderLayout.NORTH);
 
-        // Tabla oficial de Kardex
         String[] columnas = {
             "ID", "Fecha / Hora", "Tipo Evento", "N.° Soporte",
             "Registrado Por", "Autorizado Por",
@@ -143,22 +133,19 @@ public class KardexPanel extends JPanel {
 
         tablaKardex = new JTable(modeloTabla);
         ProductoPanel.estilizarTabla(tablaKardex);
-
-        // Renderers especializados para columnas numéricas y de tipo
         configurarRenderersTabla();
 
         JScrollPane scrollTabla = new JScrollPane(tablaKardex);
-        scrollTabla.getViewport().setBackground(MainFrame.COLOR_PANEL);
+        ProductoPanel.estilizarScroll(scrollTabla);
         scrollTabla.setBorder(new LineBorder(MainFrame.COLOR_BORDE, 1, true));
         panelCentro.add(scrollTabla, BorderLayout.CENTER);
 
         add(panelCentro, BorderLayout.CENTER);
 
-        // 3. PANEL SUR: Leyenda y nota de inmutabilidad (RNF-04)
         JPanel panelSur = new JPanel(new BorderLayout());
         panelSur.setOpaque(false);
 
-        JLabel lblLeyenda = new JLabel("🔒 Libro Mayor Inmutable (RNF-04): Los asientos de Kardex se asientan exclusivamente tras autorización de documentos soporte y no permiten borrado ni edición.");
+        JLabel lblLeyenda = new JLabel("Libro Mayor Inmutable (RNF-04): Los asientos de Kardex se asientan exclusivamente tras autorización de documentos soporte o ventas transaccionales.");
         lblLeyenda.setFont(new Font("Segoe UI", Font.ITALIC, 11));
         lblLeyenda.setForeground(MainFrame.COLOR_TEXTO_SEC);
         panelSur.add(lblLeyenda, BorderLayout.WEST);
@@ -167,24 +154,24 @@ public class KardexPanel extends JPanel {
     }
 
     private void configurarRenderersTabla() {
-        // Anchos de columna optimizados
-        tablaKardex.getColumnModel().getColumn(0).setPreferredWidth(45);   // ID
-        tablaKardex.getColumnModel().getColumn(1).setPreferredWidth(125);  // Fecha
-        tablaKardex.getColumnModel().getColumn(2).setPreferredWidth(95);   // Tipo Evento
-        tablaKardex.getColumnModel().getColumn(3).setPreferredWidth(100);  // N Soporte
-        tablaKardex.getColumnModel().getColumn(4).setPreferredWidth(110);  // Registrado
-        tablaKardex.getColumnModel().getColumn(5).setPreferredWidth(120);  // Autorizado
-        tablaKardex.getColumnModel().getColumn(6).setPreferredWidth(85);   // Entrada
-        tablaKardex.getColumnModel().getColumn(7).setPreferredWidth(85);   // Salida
-        tablaKardex.getColumnModel().getColumn(8).setPreferredWidth(85);   // Saldo
-        tablaKardex.getColumnModel().getColumn(9).setPreferredWidth(95);   // Costo Unit
-        tablaKardex.getColumnModel().getColumn(10).setPreferredWidth(110); // Saldo Val
+        tablaKardex.getColumnModel().getColumn(0).setPreferredWidth(45);
+        tablaKardex.getColumnModel().getColumn(1).setPreferredWidth(130);
+        tablaKardex.getColumnModel().getColumn(2).setPreferredWidth(95);
+        tablaKardex.getColumnModel().getColumn(3).setPreferredWidth(115);
+        tablaKardex.getColumnModel().getColumn(4).setPreferredWidth(115);
+        tablaKardex.getColumnModel().getColumn(5).setPreferredWidth(125);
+        tablaKardex.getColumnModel().getColumn(6).setPreferredWidth(85);
+        tablaKardex.getColumnModel().getColumn(7).setPreferredWidth(85);
+        tablaKardex.getColumnModel().getColumn(8).setPreferredWidth(85);
+        tablaKardex.getColumnModel().getColumn(9).setPreferredWidth(95);
+        tablaKardex.getColumnModel().getColumn(10).setPreferredWidth(115);
 
-        // Columna Entrada (+): verde
         tablaKardex.getColumnModel().getColumn(6).setCellRenderer(new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object val, boolean sel, boolean foc, int r, int c) {
                 JLabel l = (JLabel) super.getTableCellRendererComponent(table, val, sel, foc, r, c);
+                l.setOpaque(true);
+                l.setBackground(sel ? table.getSelectionBackground() : MainFrame.COLOR_PANEL);
                 l.setHorizontalAlignment(SwingConstants.RIGHT);
                 l.setFont(new Font("Segoe UI", Font.BOLD, 12));
                 int cant = val != null ? (Integer) val : 0;
@@ -199,11 +186,12 @@ public class KardexPanel extends JPanel {
             }
         });
 
-        // Columna Salida (-): rojo
         tablaKardex.getColumnModel().getColumn(7).setCellRenderer(new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object val, boolean sel, boolean foc, int r, int c) {
                 JLabel l = (JLabel) super.getTableCellRendererComponent(table, val, sel, foc, r, c);
+                l.setOpaque(true);
+                l.setBackground(sel ? table.getSelectionBackground() : MainFrame.COLOR_PANEL);
                 l.setHorizontalAlignment(SwingConstants.RIGHT);
                 l.setFont(new Font("Segoe UI", Font.BOLD, 12));
                 int cant = val != null ? (Integer) val : 0;
@@ -218,11 +206,12 @@ public class KardexPanel extends JPanel {
             }
         });
 
-        // Columna Saldo Stock: azul / blanco
         tablaKardex.getColumnModel().getColumn(8).setCellRenderer(new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable table, Object val, boolean sel, boolean foc, int r, int c) {
                 JLabel l = (JLabel) super.getTableCellRendererComponent(table, val, sel, foc, r, c);
+                l.setOpaque(true);
+                l.setBackground(sel ? table.getSelectionBackground() : MainFrame.COLOR_PANEL);
                 l.setHorizontalAlignment(SwingConstants.RIGHT);
                 l.setFont(new Font("Segoe UI", Font.BOLD, 12));
                 l.setForeground(new Color(52, 152, 219));
@@ -230,21 +219,36 @@ public class KardexPanel extends JPanel {
             }
         });
 
-        // Alineación a la derecha para costos
-        DefaultTableCellRenderer rightRenderer = new DefaultTableCellRenderer();
-        rightRenderer.setHorizontalAlignment(SwingConstants.RIGHT);
+        DefaultTableCellRenderer rightRenderer = new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object val, boolean sel, boolean foc, int r, int c) {
+                JLabel l = (JLabel) super.getTableCellRendererComponent(table, val, sel, foc, r, c);
+                l.setOpaque(true);
+                l.setBackground(sel ? table.getSelectionBackground() : MainFrame.COLOR_PANEL);
+                l.setForeground(sel ? Color.WHITE : MainFrame.COLOR_TEXTO);
+                l.setHorizontalAlignment(SwingConstants.RIGHT);
+                return l;
+            }
+        };
         tablaKardex.getColumnModel().getColumn(9).setCellRenderer(rightRenderer);
         tablaKardex.getColumnModel().getColumn(10).setCellRenderer(rightRenderer);
     }
 
     private void cargarComboProductos() {
+        ProductoComboItem previo = (ProductoComboItem) cboProductos.getSelectedItem();
+        int idPrevio = previo != null ? previo.idProducto : 0;
+
         cboProductos.removeAllItems();
-        cboProductos.addItem(new ProductoComboItem(0, "TODOS LOS PRODUCTOS (Historial Consolidado)", ""));
-        List<Producto> productos = kardexCtrl.listarProductosDisponibles();
-        for (Producto p : productos) {
-            String sku = (p.getCodigoSku() != null && !p.getCodigoSku().isEmpty()) ? p.getCodigoSku() : "PROD-" + p.getIdProducto();
-            cboProductos.addItem(new ProductoComboItem(p.getIdProducto(), p.getNombreProducto(), sku));
+        cboProductos.addItem(new ProductoComboItem(null, 0, "TODOS LOS PRODUCTOS (Historial Consolidado)", ""));
+        productosCache = kardexCtrl.listarProductosDisponibles();
+        int idxSeleccionar = 0;
+        for (int i = 0; i < productosCache.size(); i++) {
+            Producto p = productosCache.get(i);
+            String sku = !p.getCodigoSku().isEmpty() ? p.getCodigoSku() : "PROD-" + p.getIdProducto();
+            cboProductos.addItem(new ProductoComboItem(p, p.getIdProducto(), p.getNombreProducto(), sku));
+            if (p.getIdProducto() == idPrevio) idxSeleccionar = i + 1;
         }
+        cboProductos.setSelectedIndex(idxSeleccionar);
     }
 
     private void cargarDatosKardex() {
@@ -256,10 +260,8 @@ public class KardexPanel extends JPanel {
 
         if (item.idProducto == 0) {
             asientos = kardexCtrl.listarTodoKardex();
-            // Métricas globales
             int totEnt = 0;
             int totSal = 0;
-            double totVal = 0.0;
             for (Kardex k : asientos) {
                 totEnt += k.getCantidadEntrada();
                 totSal += k.getCantidadSalida();
@@ -267,21 +269,16 @@ public class KardexPanel extends JPanel {
             lblTotalEntradas.setText(String.valueOf(totEnt));
             lblTotalSalidas.setText(String.valueOf(totSal));
             lblSaldoActual.setText(String.valueOf(totEnt - totSal));
-            lblValorizacionTotal.setText("N/A (Multi-item)");
+            lblValorizacionTotal.setText("Multi-item");
             lblIndiceRotacion.setText(totEnt > 0 ? String.format("%.2fx", (double) totSal / Math.max(totEnt - totSal, 1)) : "0.00x");
         } else {
             asientos = kardexCtrl.listarKardexPorProducto(item.idProducto);
-            int totEnt = kardexCtrl.obtenerTotalEntradas(item.idProducto);
-            int totSal = kardexCtrl.obtenerTotalSalidas(item.idProducto);
-            int saldo = kardexCtrl.obtenerSaldoActual(item.idProducto);
-            double val = kardexCtrl.calcularValorizacionSaldo(item.idProducto);
-            double rot = kardexCtrl.calcularIndiceRotacion(item.idProducto);
-
-            lblTotalEntradas.setText(String.valueOf(totEnt));
-            lblTotalSalidas.setText(String.valueOf(totSal));
-            lblSaldoActual.setText(String.valueOf(saldo));
-            lblValorizacionTotal.setText(String.format("$%,.2f", val));
-            lblIndiceRotacion.setText(String.format("%.2fx", rot));
+            KardexController.MetricasKardex m = kardexCtrl.calcularMetricasProducto(item.idProducto, asientos, item.producto);
+            lblTotalEntradas.setText(String.valueOf(m.totalEntradas));
+            lblTotalSalidas.setText(String.valueOf(m.totalSalidas));
+            lblSaldoActual.setText(String.valueOf(m.saldoActual));
+            lblValorizacionTotal.setText(String.format("$%,.2f", m.valorizacionSaldo));
+            lblIndiceRotacion.setText(String.format("%.2fx", m.indiceRotacion));
         }
 
         for (Kardex k : asientos) {
@@ -364,15 +361,14 @@ public class KardexPanel extends JPanel {
         return lblVal;
     }
 
-    /**
-     * Clase auxiliar para elementos del JComboBox de productos.
-     */
     private static class ProductoComboItem {
+        final Producto producto;
         final int idProducto;
         final String nombre;
         final String sku;
 
-        ProductoComboItem(int idProducto, String nombre, String sku) {
+        ProductoComboItem(Producto producto, int idProducto, String nombre, String sku) {
+            this.producto = producto;
             this.idProducto = idProducto;
             this.nombre = nombre;
             this.sku = sku;
