@@ -15,7 +15,7 @@ import java.util.List;
 
 /**
  * Suite Maestra de Pruebas Automatizadas para el sistema SIGEIV-Volcano (Fases 1 a 7).
- * Valida la integridad arquitectónica MVC, conectividad a base de datos (PostgreSQL / SQLite),
+ * Valida la integridad arquitectónica MVC, conectividad a base de datos (Supabase PostgreSQL),
  * reglas de negocio de Kardex, segregación de roles y reportes analíticos de gerencia.
  */
 public class AppTestSuite {
@@ -66,7 +66,7 @@ public class AppTestSuite {
     }
 
     private static void testConexionDB() {
-        System.out.println("\n--- 2. Pruebas de Conexión a Base de Datos (Supabase / SQLite) ---");
+        System.out.println("\n--- 2. Pruebas de Conexión a Base de Datos (Supabase Cloud PostgreSQL) ---");
         try {
             ConexionDB conInstancia = ConexionDB.getInstancia();
             afirmar("Obtención de instancia Singleton ConexionDB", conInstancia != null);

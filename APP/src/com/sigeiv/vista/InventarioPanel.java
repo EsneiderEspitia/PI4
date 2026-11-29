@@ -176,7 +176,11 @@ public class InventarioPanel extends JPanel {
         else if (idx == 2) filtro = "PREVENTIVO";
         else if (idx == 3) filtro = "CRITICO";
 
-        List<Producto> productos = inventarioCtrl.filtrarPorSemaforo(filtro);
+        // Consulta optimizada: Una sola lectura del catálogo completo (0 consultas redundantes)
+        List<Producto> todosLosProductos = inventarioCtrl.listarInventario(false);
+        InventarioController.MetricasInventario metricas = inventarioCtrl.calcularMetricas(todosLosProductos);
+        List<Producto> productos = inventarioCtrl.filtrarListaPorSemaforo(todosLosProductos, filtro);
+
         List<Categoria> categorias = categoriaCtrl.listarTodos();
         List<Proveedor> proveedores = proveedorCtrl.listarTodos();
 
@@ -211,12 +215,12 @@ public class InventarioPanel extends JPanel {
             });
         }
 
-        // Actualizar tarjetas de conteo
-        lblTotalProductos.setText(String.valueOf(inventarioCtrl.obtenerTotalProductos()));
-        lblOptimo.setText(String.valueOf(inventarioCtrl.obtenerTotalOptimo()));
-        lblPreventivo.setText(String.valueOf(inventarioCtrl.obtenerTotalPreventivo()));
-        lblCritico.setText(String.valueOf(inventarioCtrl.obtenerTotalCritico()));
-        lblValorInventario.setText("$" + String.format("%,.0f", inventarioCtrl.calcularValorTotalInventario()));
+        // Actualizar tarjetas de conteo desde memoria en <1ms
+        lblTotalProductos.setText(String.valueOf(metricas.totalProductos));
+        lblOptimo.setText(String.valueOf(metricas.totalOptimo));
+        lblPreventivo.setText(String.valueOf(metricas.totalPreventivo));
+        lblCritico.setText(String.valueOf(metricas.totalCritico));
+        lblValorInventario.setText("$" + String.format("%,.0f", metricas.valorTotal));
     }
 
     private JLabel crearTarjeta(JPanel contenedor, String titulo, String valor, Color color) {

@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * Suite de Pruebas Automatizadas de Verificacion para la Fase 6 y Fase 7 (RF-01, RF-02, RF-09, RF-12).
  * Valida:
- * 1. Conectividad a Supabase PostgreSQL y modo contingencia SQLite.
+ * 1. Conectividad a Supabase PostgreSQL con Connection Pooling.
  * 2. Reporte de Valorizacion Economica del Inventario por Categoria (RF-12).
  * 3. Reporte de Rotacion y Movimiento de Asadores (RF-12).
  * 4. Historial de Bajas y Mermas Tecnicas (RF-09, RF-12).
@@ -67,8 +67,8 @@ public class TestVerificacionFase6 {
             afirmar("Conexión JDBC activa y funcional", conexion.getConexion() != null && !conexion.getConexion().isClosed());
             System.out.println("         -> Motor actual detectado: " + conexion.getMotorActual());
             System.out.println("         -> Descripción: " + conexion.getDescripcionConexion());
-            afirmar("Motor activo reconocido (POSTGRESQL o SQLITE)", 
-                "POSTGRESQL".equalsIgnoreCase(conexion.getMotorActual()) || "SQLITE".equalsIgnoreCase(conexion.getMotorActual()));
+            afirmar("Motor activo reconocido como POSTGRESQL Supabase", 
+                "POSTGRESQL".equalsIgnoreCase(conexion.getMotorActual()));
         } catch (Exception e) {
             afirmar("Fallo en prueba de conectividad: " + e.getMessage(), false);
         }

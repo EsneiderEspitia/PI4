@@ -259,7 +259,7 @@ erDiagram
 ### 7.1 Lo que ya está construido y probado en código (Backend Java):
 * **Entidades POO completas:** `MovimientoInventario`, `DetalleMovimiento`, `Kardex`, `Auditoria`, `TipoMovimiento`, `EstadoAutorizacion`.
 * **Reglas de Negocio en Java:** Métodos `autorizar(Usuario u)` y `rechazar(Usuario u, String motivo)` con validación de saldo suficiente en salidas, verificación de roles y sellado de fecha.
-* **Persistencia Transaccional (DAO):** `MovimientoInventarioDAO.java` con transacciones ACID (`setAutoCommit(false)`, `commit()`, `rollback()`) y desacoplamiento para SQLite.
+* **Persistencia Transaccional (DAO):** `MovimientoInventarioDAO.java` con transacciones ACID (`setAutoCommit(false)`, `commit()`, `rollback()`) sobre Supabase PostgreSQL.
 * **Controladores MVC:** `MovimientoInventarioController.java` y `ProductoController.java`.
 * **Suite de Pruebas Unitarias:** `TestVerificacionS4.java` (pruebas de integración superadas con 0 fallos).
 
@@ -271,7 +271,7 @@ La brecha existente entre el backend transaccional y la interfaz gráfica Swing 
 4. **Ficha Técnica en Catálogo:** `ProductoPanel.java` incluye código SKU único, dimensiones, costo estándar y bloqueo del stock manual (`txtStockActual.setEditable(false)`).
 5. **Seguridad y Control de Acceso:** `LoginFrame.java` con bloqueo tras 3 intentos fallidos y `MainFrame.java` con sidebar dinámico según la Matriz de Autorizaciones para los 5 roles.
 6. **Módulo Analítico Avanzado:** `ReportePanel.java` integra 5 submódulos analíticos (Ventas, Valorización de inventario por línea, Rotación de modelos, Historial de bajas RF-09 y Bitácora de auditoría forense RF-12) con exportación a CSV delimitado por `;` con BOM UTF-8.
-7. **Conectividad Cloud Supabase PostgreSQL:** Integración dual resiliente con la base de datos oficial en Supabase Cloud con fallback automático a SQLite local.
+7. **Conectividad Cloud Supabase PostgreSQL con Connection Pooling:** Conexión nativa con pool inteligente de conexiones precalentadas y caché en memoria para catálogos maestros.
 
 ---
 
@@ -279,15 +279,15 @@ La brecha existente entre el backend transaccional y la interfaz gráfica Swing 
 
 El proyecto integrador ha culminado exitosamente el 100% de los requerimientos funcionales y no funcionales establecidos para el Semestre 4 (Nivel Relacional 5.0 UNIAJC):
 
-### Conectividad Híbrida: Supabase Cloud PostgreSQL + Fallback SQLite Local
+### Conectividad Cloud de Alto Rendimiento: Supabase PostgreSQL + Connection Pooling
 * **Base de Datos Oficial en la Nube:** Proyecto `proyecto-integrador-volcano` (ID: `qzomudsrcwbywqkgfvqq`) alojado en Supabase Cloud (AWS US-East-1).
   * **Pooler Endpoint:** `aws-0-us-east-1.pooler.supabase.com:5432` (compatible IPv4 / IPv6).
   * **Usuario de Aplicación:** `volcano_app.qzomudsrcwbywqkgfvqq` con permisos concedidos sobre el esquema `public`.
   * **Driver JDBC:** `postgresql-42.7.13.jar` integrado en `APP/lib/` y empaquetado en el JAR ejecutable.
   * **Archivo de Configuración:** `config.properties` gestiona las credenciales y URL de conexión en caliente sin recompilar.
-* **Mecanismo de Resiliencia y Fallback Automático:**
-  * Clase `ConexionDB.java` implementa un patrón Singleton con detección dinámica de motor (`POSTGRESQL` vs `SQLITE`).
-  * Timeout de conexión de 5 segundos: si la red o el servicio cloud no están disponibles, commuta instantáneamente a la base de datos local `sigeiv_volcano.db`, garantizando alta disponibilidad operativa.
+* **Mecanismo de Alto Rendimiento:**
+  * Clase `ConexionDB.java` implementa un pool de conexiones con proxy transparente que intercepta `close()` para devolver la conexión física al pool sin cerrar el socket TLS.
+  * Caché en memoria en `CategoriaDAO`, `ProveedorDAO` y `RolDAO` para reducir a 0ms las consultas repetitivas de combos y catálogos.
 
 ### Fase 1: Alineación de Entidades POO y Formulario de Productos (RF-04) — [COMPLETADA]
 * **Entidad `Producto.java`:** Atributos `codigoSku`, `dimensiones`, `costoEstandar`, `activo` con constructores, getters y setters.
@@ -330,7 +330,7 @@ El proyecto integrador ha culminado exitosamente el 100% de los requerimientos f
   * `RotacionProductoDTO.java`: SKU, descripción, stock actual, stock mínimo, salidas acumuladas, entradas acumuladas y clasificación técnica (`ALTA ROTACIÓN`, `ROTACIÓN MEDIA`, `INMOVILIZADO`).
   * `BajaMermaDTO.java`: N.° de documento soporte, fecha/hora, referencia de asador, unidades de baja, costo unitario, pérdida económica valorizada, motivo técnico y usuarios creador/autorizador.
 * **Capa DAO Especializada:**
-  * `ReporteDAO.java`: Consultas analíticas optimizadas compatibles con PostgreSQL y SQLite con agregaciones `SUM`, `CASE` y agrupamientos por categoría.
+  * `ReporteDAO.java`: Consultas analíticas optimizadas para Supabase PostgreSQL con agregaciones `SUM`, `CASE` y agrupamientos por categoría.
   * `AuditoriaDAO.java`: Registro e inspección cronológica de bitácora forense (`id_auditoria`, `fecha_hora`, `usuario`, `accion`, `tabla_afectada`, `detalle`).
 * **Controlador `ReporteController.java`:**
   * Métodos de negocio: `obtenerValorizacionInventario()`, `obtenerRotacionProductos()`, `obtenerHistorialBajasMermas()`, `obtenerBitacoraAuditoria()`.
@@ -347,7 +347,7 @@ El proyecto integrador ha culminado exitosamente el 100% de los requerimientos f
 ### Fase 7: Validación Transaccional, Pruebas Automatizadas y Empaquetado — [COMPLETADA]
 * **Batería de Pruebas Automatizadas (100% Exitosas):**
   1. `TestVerificacionFase6.java`: **24/24 pruebas aprobadas (100%)**
-     * Conectividad y detección de motor Supabase / SQLite.
+     * Conectividad y validación de motor Supabase PostgreSQL con Connection Pooling.
      * Reporte de Valorización Económica (10 categorías, valor positivo y márgenes coherentes).
      * Reporte de Rotación de Asadores (clasificación técnica Alta/Media/Inmovilizado).
      * Historial de Bajas y Mermas (cálculo de pérdida y causal).

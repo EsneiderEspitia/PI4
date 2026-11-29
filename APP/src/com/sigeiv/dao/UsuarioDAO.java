@@ -119,7 +119,7 @@ public class UsuarioDAO {
     private Usuario mapear(ResultSet rs) throws SQLException {
         String email = "";
         boolean puedeAutorizar = false;
-        // Columnas opcionales: pueden no existir en BDs antiguas (SQLite del prototipo)
+        // Columnas correspondientes a seguridad extendida RF-02
         try { email = rs.getString("email"); if (email == null) email = ""; } catch (SQLException ignored) {}
         try { puedeAutorizar = rs.getBoolean("puede_autorizar"); } catch (SQLException ignored) {}
         return new Usuario(

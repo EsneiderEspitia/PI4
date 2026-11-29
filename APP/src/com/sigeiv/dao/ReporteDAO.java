@@ -13,7 +13,7 @@ import java.util.List;
 
 /**
  * Data Access Object para los Reportes Analiticos y Gerenciales de Inventario (Fase 6 - RF-12).
- * Ejecuta consultas agregadas multiplataforma (PostgreSQL y SQLite) sobre existencias, rotacion,
+ * Ejecuta consultas agregadas sobre existencias, rotacion (PostgreSQL en Supabase Cloud),
  * mermas tecnicas y valorizacion contable de producto terminado.
  */
 public class ReporteDAO {

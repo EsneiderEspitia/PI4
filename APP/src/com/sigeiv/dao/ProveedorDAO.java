@@ -3,15 +3,21 @@ package com.sigeiv.dao;
 import com.sigeiv.modelo.Proveedor;
 import java.sql.*;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
- * Data Access Object para la entidad Proveedor.
- * Implementa operaciones CRUD sobre la tabla 'proveedor'.
+ * Data Access Object para la entidad Proveedor con cache en memoria para alto rendimiento.
+ * Elimina latencias repetitivas de red en combos y catalogos.
  */
 public class ProveedorDAO {
 
     private final ConexionDB conexionDB = ConexionDB.getInstancia();
+    private static volatile List<Proveedor> cacheProveedores = null;
+
+    public static void invalidarCache() {
+        cacheProveedores = null;
+    }
 
     public boolean insertar(Proveedor p) {
         String sql = "INSERT INTO proveedor (empresa, contacto, telefono) VALUES (?, ?, ?)";
@@ -24,6 +30,7 @@ public class ProveedorDAO {
             if (filas > 0) {
                 ResultSet rs = ps.getGeneratedKeys();
                 if (rs.next()) p.setIdProveedor(rs.getInt(1));
+                invalidarCache();
                 return true;
             }
         } catch (SQLException e) { e.printStackTrace(); }
@@ -38,7 +45,9 @@ public class ProveedorDAO {
             ps.setString(2, p.getContacto());
             ps.setString(3, p.getTelefono());
             ps.setInt(4, p.getIdProveedor());
-            return ps.executeUpdate() > 0;
+            boolean ok = ps.executeUpdate() > 0;
+            if (ok) invalidarCache();
+            return ok;
         } catch (SQLException e) { e.printStackTrace(); }
         return false;
     }
@@ -48,12 +57,19 @@ public class ProveedorDAO {
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setInt(1, id);
-            return ps.executeUpdate() > 0;
+            boolean ok = ps.executeUpdate() > 0;
+            if (ok) invalidarCache();
+            return ok;
         } catch (SQLException e) { e.printStackTrace(); }
         return false;
     }
 
     public Proveedor buscarPorId(int id) {
+        if (cacheProveedores != null) {
+            for (Proveedor p : cacheProveedores) {
+                if (p.getIdProveedor() == id) return p;
+            }
+        }
         String sql = "SELECT * FROM proveedor WHERE id_proveedor = ?";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -65,12 +81,16 @@ public class ProveedorDAO {
     }
 
     public List<Proveedor> listarTodos() {
+        if (cacheProveedores != null) {
+            return new ArrayList<>(cacheProveedores);
+        }
         List<Proveedor> lista = new ArrayList<>();
         String sql = "SELECT * FROM proveedor ORDER BY empresa";
         try (Connection conn = conexionDB.getConexion();
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) lista.add(mapear(rs));
+            cacheProveedores = Collections.unmodifiableList(new ArrayList<>(lista));
         } catch (SQLException e) { e.printStackTrace(); }
         return lista;
     }
@@ -96,8 +116,3 @@ public class ProveedorDAO {
         );
     }
 }
-
-
-
-
-

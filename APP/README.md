@@ -3,7 +3,7 @@
 ### Proyecto Integrador Cuarto Semestre (PI 411/412/413) — UNIAJC
 
 ### Descripcion
-Aplicacion de escritorio orientada a objetos desarrollada en **Java** bajo el patron arquitectonico **Modelo-Vista-Controlador (MVC)**, interfaz grafica **Java Swing** y base de datos relacional **SQLite** (con script de creacion inicial portable y esquema alternativo MySQL), disenada para gestionar de manera sistematica el inventario, las compras a proveedores, los clientes y las ventas de la tienda *Volcano Barriles*.
+Aplicacion de escritorio orientada a objetos desarrollada en **Java** bajo el patron arquitectonico **Modelo-Vista-Controlador (MVC)**, interfaz grafica **Java Swing** y base de datos relacional en la nube **Supabase Cloud PostgreSQL** con **Connection Pooling** y caché en memoria para alto rendimiento, disenada para gestionar de manera sistematica el inventario, las compras a proveedores, los clientes y las ventas de la tienda *Volcano Barriles*.
 
 ### Autores
 * **Kevin Garcia** (Desarrollo y Controladores MVC)
@@ -16,11 +16,12 @@ Aplicacion de escritorio orientada a objetos desarrollada en **Java** bajo el pa
 | Componente | Tecnologia |
 |---|---|
 | Lenguaje | Java 17 LTS / 21 |
-| Arquitectura | MVC (Modelo - Vista - Controlador) + DAO + Singleton + DTO |
+| Arquitectura | MVC (Modelo - Vista - Controlador) + DAO + Singleton + DTO + Connection Pool |
 | Interfaz Grafica | Java Swing (Tema oscuro alto contraste con pestañas analíticas) |
-| Base de Datos Primaria | **Supabase Cloud PostgreSQL** (`aws-0-us-east-1.pooler.supabase.com:5432`) |
-| Base de Datos Fallback | **SQLite 3** (`sigeiv_volcano.db` - embebido y resiliente ante desconexión) |
-| Conectores JDBC | `postgresql-42.7.13.jar` y `sqlite-jdbc-3.41.2.1.jar` |
+| Base de Datos | **Supabase Cloud PostgreSQL** (`aws-0-us-east-1.pooler.supabase.com:5432`) |
+| Gestor de Conexiones | `ConexionDB.java` con Connection Pooling, Proxy dinámico y validación keep-alive |
+| Rendimiento | Caché en memoria para catálogos maestros (`CategoriaDAO`, `ProveedorDAO`, `RolDAO`) |
+| Conector JDBC | `postgresql-42.7.13.jar` (PostgreSQL JDBC Driver oficial) |
 | Seguridad | Hashing criptografico SHA-256 y bloqueo preventivo por intentos fallidos |
 | Exportacion | Formato CSV con delimitador `;` y codificacion UTF-8 BOM compatible con Excel |
 
@@ -28,8 +29,8 @@ Aplicacion de escritorio orientada a objetos desarrollada en **Java** bajo el pa
 ```
 APP/
 ├── sql/
-│   ├── sqlite_schema.sql       # Script DDL SQLite con datos iniciales
-│   └── sigeiv_volcano.sql      # Script DDL alternativo para MySQL/PostgreSQL
+│   ├── supabase_schema.sql     # Script DDL PostgreSQL para Supabase con datos iniciales
+│   └── sigeiv_volcano.sql      # Script DDL de referencia relacional
 ├── src/com/sigeiv/
 │   ├── modelo/                 # POJOs y DTOs analíticos:
 │   │   ├── Producto.java (con SKU, dimensiones, costo estándar)
@@ -37,9 +38,12 @@ APP/
 │   │   ├── ValorizacionInventarioDTO.java
 │   │   ├── RotacionProductoDTO.java
 │   │   └── BajaMermaDTO.java
-│   ├── dao/                    # Capa DAO con PreparedStatement y transacciones ACID:
-│   │   ├── ConexionDB.java (Singleton dual: Supabase PostgreSQL + SQLite Fallback)
-│   │   ├── ProductoDAO.java, UsuarioDAO.java, RolDAO.java
+│   ├── dao/                    # Capa DAO con PreparedStatement, Pooling y transacciones ACID:
+│   │   ├── ConexionDB.java (Singleton con Connection Pool a Supabase PostgreSQL)
+│   │   ├── CategoriaDAO.java (con caché en memoria)
+│   │   ├── ProveedorDAO.java (con caché en memoria)
+│   │   ├── RolDAO.java (con caché en memoria)
+│   │   ├── ProductoDAO.java, UsuarioDAO.java
 │   │   ├── MovimientoInventarioDAO.java, KardexDAO.java
 │   │   ├── AuditoriaDAO.java y ReporteDAO.java
 │   ├── controlador/            # Logica de negocio y Controladores MVC:
@@ -49,7 +53,7 @@ APP/
 │   │   ├── KardexController.java (Trazabilidad y saldos)
 │   │   ├── VentaController.java (Transaccional)
 │   │   ├── CompraController.java (Transaccional)
-│   │   ├── InventarioController.java (Semaforización)
+│   │   ├── InventarioController.java (Semaforización y métricas en memoria)
 │   │   └── ReporteController.java (5 módulos analíticos y exportación CSV)
 │   ├── vista/                  # Paneles interactivos Swing desacoplados:
 │   │   ├── LoginFrame.java (Bloqueo preventivo tras 3 intentos)
@@ -58,19 +62,17 @@ APP/
 │   │   ├── MovimientoInventarioPanel.java (4 pestañas de documentos soporte)
 │   │   ├── AutorizacionesPanel.java (Bandeja de aprobación y rechazo)
 │   │   ├── KardexPanel.java (Visor interactivo con saldos valorizados)
-│   │   ├── InventarioPanel.java (Semaforización tricolor)
+│   │   ├── InventarioPanel.java (Semaforización tricolor optimizada)
 │   │   └── ReportePanel.java (5 pestañas analíticas con exportador CSV)
 │   ├── util/                   # Utilidades de seguridad (HashUtil SHA-256)
 │   └── test/                   # Suites de pruebas automatizadas:
-│       ├── AppTestSuite.java (Suite maestra integral - 30 pruebas)
-│       ├── TestVerificacionFase6.java (Reportes, auditoría y roles - 24 pruebas)
-│       ├── TestVerificacionFase5.java (Kardex, trazabilidad - 8 pruebas)
-│       └── TestVerificacionS4.java (Transaccionalidad - 6 pruebas)
+│       ├── AppTestSuite.java (Suite maestra integral)
+│       ├── TestVerificacionFase6.java (Reportes, auditoría y roles)
+│       ├── TestVerificacionFase5.java (Kardex, trazabilidad)
+│       └── TestVerificacionS4.java (Transaccionalidad)
 ├── lib/
-│   ├── sqlite-jdbc-3.41.2.1.jar
 │   └── postgresql-42.7.13.jar
 ├── config.properties           # Credenciales y pooler de conexión Supabase
-├── sigeiv_volcano.db           # Base de datos relacional local (Fallback)
 ├── SIGEIV-Volcano.jar          # Ejecutable empaquetado autónomo
 ├── package.bat                 # Script de compilación, testing y distribución jpackage
 └── README.md
@@ -80,22 +82,22 @@ APP/
 
 #### 1. Compilar todo el codigo fuente
 ```bash
-javac --release 17 -encoding UTF-8 -d bin -cp "lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" src/com/sigeiv/modelo/*.java src/com/sigeiv/util/*.java src/com/sigeiv/dao/*.java src/com/sigeiv/controlador/*.java src/com/sigeiv/vista/*.java src/com/sigeiv/test/*.java
+javac --release 17 -encoding UTF-8 -d bin -cp "lib/postgresql-42.7.13.jar" src/com/sigeiv/modelo/*.java src/com/sigeiv/util/*.java src/com/sigeiv/dao/*.java src/com/sigeiv/controlador/*.java src/com/sigeiv/vista/*.java src/com/sigeiv/test/*.java
 ```
 
 #### 2. Ejecutar las Suites de Pruebas Automatizadas
 ```bash
-# Suite Maestra (30 pruebas):
-java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" com.sigeiv.test.AppTestSuite
+# Suite Maestra:
+java -cp "bin;lib/postgresql-42.7.13.jar" com.sigeiv.test.AppTestSuite
 
-# Suite Fases 6 y 7 (24 pruebas):
-java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" com.sigeiv.test.TestVerificacionFase6
+# Suite Fases 6 y 7:
+java -cp "bin;lib/postgresql-42.7.13.jar" com.sigeiv.test.TestVerificacionFase6
 ```
 
 #### 3. Ejecutar la Aplicacion GUI
 ```bash
 # Desde clases compiladas:
-java -cp "bin;lib/sqlite-jdbc-3.41.2.1.jar;lib/postgresql-42.7.13.jar" com.sigeiv.vista.LoginFrame
+java -cp "bin;lib/postgresql-42.7.13.jar" com.sigeiv.vista.LoginFrame
 
 # O directamente desde el JAR empaquetado:
 java -jar SIGEIV-Volcano.jar
@@ -118,4 +120,4 @@ java -jar SIGEIV-Volcano.jar
 5. **Kardex Multievento y Trazabilidad (RF-10):** Consulta cronológica e inmutable por referencia de producto con cálculo dinámico de saldos físicos y valorizados.
 6. **Monitoreo de Stock y Semaforización Visual (RF-11):** Semáforo cromático tricolor (Verde: Óptimo, Amarillo: Preventivo, Rojo: Crítico/Agotado).
 7. **Reportes Analíticos de Negocio y Auditoría (RF-12):** 5 pestañas analíticas (Ventas comerciales, Valorización de inventario por línea, Rotación de asadores, Historial de bajas técnicas y Bitácora inmutable de auditoría) con exportación a `.csv` compatible con Excel.
-8. **Conectividad Dual Resiliente:** Operación nativa conectada a **Supabase Cloud PostgreSQL** con detección automática y fallback transparente a **SQLite local** si no hay conexión a internet.
+8. **Conectividad Cloud de Alto Rendimiento:** Operación nativa conectada a **Supabase Cloud PostgreSQL** con Connection Pooling, reutilización de sockets y caché en memoria.
